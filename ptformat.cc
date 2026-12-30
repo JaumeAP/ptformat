@@ -1080,6 +1080,14 @@ PTFFormat::rename_region(const region_t& region, const std::string& name) {
 	return splice(at, 4 + oldlen, data, grow, std::vector<std::pair<uint32_t, uint32_t> >());
 }
 
+/* Whether a playlist entry (0x104f, or 0x100e before Pro Tools 10) is a
+ * fade: the byte after it, still inside its parent block, holds 1. */
+bool
+PTFFormat::is_fade_entry(const block_t& entry, const block_t& parent) const {
+	uint32_t after = entry.offset + entry.block_size;
+	return after < parent.offset + parent.block_size && _ptfunxored[after] == 0x01;
+}
+
 /* The playlist (0x1052) holding the 0x104f entry at e, its 0x1050
  * entries in order (stored back to back, each with one 0x104f) with the
  * time each covers, and which of them is e. */
@@ -1112,6 +1120,9 @@ PTFFormat::playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_sl
 	for (std::vector<block_t>::const_iterator c = list->child.begin(); c != list->child.end(); ++c) {
 		if (c->content_type != 0x1050)
 			continue;
+		/* Entries of 48 and 49 bytes are the ones the edits were tried
+		 * on. Some sessions hold shorter ones, of 43 bytes, with a
+		 * shorter 0x104f: a layout to refuse until it is checked. */
 		if (c->child.size() != 1 || c->child[0].content_type != 0x104f || c->child[0].block_size < 17
 				|| c->block_size < 47)
 			return false;
@@ -1121,13 +1132,12 @@ PTFFormat::playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_sl
 		if (!slots.empty() && sl.start != slots.back().end)
 			return false;
 		sl.entry = c->child[0].offset;
-		/* The byte after the entry says whether it is a fade. */
-		uint32_t after = sl.entry + c->child[0].block_size;
-		sl.fade = (after < _len && _ptfunxored[after] == 0x01);
+		sl.fade = is_fade_entry(c->child[0], *c);
 		uint64_t stored = u_endian_read8(&_ptfunxored[sl.entry + 9], false);
-		/* A damaged file can hold any value: keep to positions that
-		 * convert safely. */
-		if (stored > ((uint64_t)1 << 48))
+		/* From ZERO_TICKS up the position is in ticks, not samples, and
+		 * the edits would write samples over it. This also keeps out
+		 * the values of a damaged file that do not convert safely. */
+		if (stored >= ZERO_TICKS)
 			return false;
 		int64_t at = (int64_t)(stored * _ratefactor);
 		int64_t length = 0;
@@ -3174,8 +3184,8 @@ read_lane(unsigned char *buf, uint32_t offset, uint32_t block_size, bool bigendi
 }
 
 /* What a lane directly under a mixer slot holds. lane counts from 0;
- * after counts the lanes since the slot's panners (the 0x260c blocks),
- * this one included, and is 0 before them. */
+ * after counts the lanes past the mute since the slot's panners (the
+ * 0x260c blocks), this one included, and is 0 before them. */
 static PTFFormat::lane_kind
 slot_lane_kind(uint16_t lane, uint16_t after)
 {
@@ -3575,7 +3585,7 @@ PTFFormat::parseplugins(void) {
 							continue;
 						automation_t au;
 						au.lane = lane++;
-						if (panned)
+						if (panned && au.lane > 1)
 							after++;
 						au.kind = slot_lane_kind(au.lane, after);
 						bool db = (au.kind == LANE_LEVEL || au.kind == LANE_BEFORE_PAN);
@@ -4172,7 +4182,7 @@ PTFFormat::parserest(void) {
 							for (vector<PTFFormat::block_t>::iterator e = d->child.begin();
 									e != d->child.end(); ++e) {
 								if (e->content_type == 0x100e) {
-									if (e->offset + e->block_size < _len && _ptfunxored[e->offset + e->block_size] == 0x01) {
+									if (is_fade_entry(*e, *d)) {
 										verbose_printf("dropped fade region\n");
 										continue;
 									}
@@ -4215,7 +4225,7 @@ PTFFormat::parserest(void) {
 							for (vector<PTFFormat::block_t>::iterator e = d->child.begin();
 									e != d->child.end(); ++e) {
 								if (e->content_type == 0x104f) {
-									region_is_fade = (e->offset + e->block_size < _len && _ptfunxored[e->offset + e->block_size] == 0x01);
+									region_is_fade = is_fade_entry(*e, *d);
 									break;
 								}
 							}
@@ -4235,7 +4245,11 @@ PTFFormat::parserest(void) {
 									/* The stored position is where a fade-in
 									 * starts, where a fade-out ends and the
 									 * cut of a crossfade. */
-									fd.start = (int64_t)(u_endian_read8(&_ptfunxored[e->offset + 9], is_bigendian) * _ratefactor);
+									uint64_t stored = u_endian_read8(&_ptfunxored[e->offset + 9], is_bigendian);
+									/* In ticks, as for regions below. */
+									if (stored >= ZERO_TICKS)
+										stored -= ZERO_TICKS;
+									fd.start = (int64_t)(stored * _ratefactor);
 									if (fd.type == 2)
 										fd.start -= fd.length;
 									else if (fd.type == 1)
@@ -4496,6 +4510,8 @@ PTFFormat::parsemidi(void) {
 							}
 							if (!count) {
 								// Plain MIDI region
+								if (n >= midichunks.size())
+									continue;
 								struct mchunk mc = *(midichunks.begin()+n);
 
 								region_t r (n);

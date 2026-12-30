@@ -322,9 +322,9 @@ public:
 	 * are told apart by their place around the slot's panners, because
 	 * some sessions lack LANE_BEFORE_PAN and the numbers shift. */
 	enum lane_kind {
-		/* Lanes 3 to 7 (100 in every session seen), 10 (1) and 11 to
-		 * 13 (0) of a panner of 14: divergences and centre % are among
-		 * them. */
+		/* Any lane not listed below. In a panner of 14: lanes 3 to 7
+		 * (100 in every session seen), 10 (1) and 11 to 13 (0), with
+		 * divergences and centre % among them. */
 		LANE_UNKNOWN,
 		/* The track's volume in slot 0, the send level in the others,
 		 * in dB. */
@@ -877,6 +877,7 @@ private:
 		bool fade;
 		int64_t from, to;
 	};
+	bool is_fade_entry(const block_t& entry, const block_t& parent) const;
 	bool playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_slot>& slots, size_t& self);
 	bool reparse(void);
 	std::string region_part(const block_t& def, const block_t& info, const std::string& name,
