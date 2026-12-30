@@ -86,7 +86,8 @@ Comparing two saves of a session
 ================================
 
 To list the regions added, removed, renamed and trimmed between two saves
-of a session, and the track placements added, removed and moved:
+of a session, the sync points changed, and the track placements added,
+removed and moved:
 
 	make
 	./ptdiff old.pt{s,5,f,x} new.pt{s,5,f,x}

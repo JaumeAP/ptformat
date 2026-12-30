@@ -251,19 +251,19 @@ struct span {
 	span () : from (0), to (0), cross (false) {}
 };
 
-/* The edges of the regions of a track, all channels together. */
-struct edges {
-	set<int64_t> starts;
-	set<int64_t> ends;
-};
-
-/* Whether the edge of a fade, at, is the edge of a region, which is one of
- * those in known. In ticks each is rounded to samples on its own, so they
- * can be one sample apart, unless at is just the edge of some region. */
-static bool
-same_edge(int64_t at, int64_t edge, bool ticks, const set<int64_t>& known)
+/* The edge of a region that a fade's edge at stands for, among those in
+ * known. On a track in ticks each is rounded to samples on its own, so
+ * they can be one sample apart; at itself when there is none so near. */
+static int64_t
+snap(int64_t at, const set<int64_t>& known)
 {
-	return at == edge || (ticks && !known.count(at) && at - edge <= 1 && edge - at <= 1);
+	if (!known.count(at)) {
+		if (known.count(at - 1))
+			return at - 1;
+		if (known.count(at + 1))
+			return at + 1;
+	}
+	return at;
 }
 
 /* Two regions that touch on a track in ticks can read one sample apart or
@@ -271,18 +271,21 @@ same_edge(int64_t at, int64_t edge, bool ticks, const set<int64_t>& known)
 static void
 join_regions(vector<PTFFormat::track_t>& placed)
 {
-	set<pair<uint16_t, int64_t> > starts;	/* channel and position */
+	typedef set<pair<uint16_t, int64_t> > positions;	/* channel and sample */
+	positions starts;
 	for (size_t i = 0; i < placed.size(); i++)
 		starts.insert(make_pair(placed[i].index, placed[i].reg.startpos));
 	for (size_t i = 0; i < placed.size(); i++) {
+		if (!placed[i].ticks)
+			continue;
 		PTFFormat::region_t& r = placed[i].reg;
 		int64_t end = r.startpos + r.length;
-		if (!placed[i].ticks || starts.count(make_pair(placed[i].index, end)))
-			continue;
-		if (starts.count(make_pair(placed[i].index, end + 1)))
-			r.length++;
-		else if (r.length > 1 && starts.count(make_pair(placed[i].index, end - 1)))
-			r.length--;
+		/* The first start from a sample before the end on, but not the
+		 * region's own. */
+		positions::const_iterator next = starts.lower_bound(
+			make_pair(placed[i].index, max(end - 1, r.startpos + 1)));
+		if (next != starts.end() && next->first == placed[i].index && next->second <= end + 1)
+			r.length = next->second - r.startpos;
 	}
 }
 
@@ -486,10 +489,10 @@ int main (int argc, char **argv) {
 	 * Fades are matched on every channel of the track, as Pro Tools
 	 * fades all channels together. Across a crossfade each region
 	 * plays on from its file past its own edge. */
-	edges known;
+	set<int64_t> starts, ends;
 	for (size_t i = 0; i < placed.size(); i++) {
-		known.starts.insert(placed[i].reg.startpos);
-		known.ends.insert(placed[i].reg.startpos + placed[i].reg.length);
+		starts.insert(placed[i].reg.startpos);
+		ends.insert(placed[i].reg.startpos + placed[i].reg.length);
 	}
 	vector<span> spans;
 	for (size_t i = 0; i < placed.size(); i++) {
@@ -507,15 +510,19 @@ int main (int argc, char **argv) {
 			ramp.shape = fd->shape;
 			/* The ramp goes where the region's edge is. */
 			int64_t head = fd->type == 1 ? cut : fs, tail = fd->type == 1 ? cut : fe;
-			if ((fd->type == 3 || fd->type == 1) && same_edge(head, rs, sp.t.ticks, known.starts)) {
+			if (sp.t.ticks) {
+				head = snap(head, starts);
+				tail = snap(tail, ends);
+			}
+			if ((fd->type == 3 || fd->type == 1) && head == rs) {
 				sp.in = ramp;
-				sp.in.start = fs + rs - head;
+				sp.in.start = rs - (fd->type == 1 ? fd->split : 0);
 				sp.cross = (fd->type == 1);
 				sp.from = min(sp.from, sp.in.start);
 			}
-			if ((fd->type == 2 || fd->type == 1) && same_edge(tail, re, sp.t.ticks, known.ends)) {
+			if ((fd->type == 2 || fd->type == 1) && tail == re) {
 				sp.out = ramp;
-				sp.out.start = fs + re - tail;
+				sp.out.start = re - (fd->type == 1 ? fd->split : fd->length);
 				sp.to = max(sp.to, sp.out.start + sp.out.length);
 			}
 		}

@@ -127,7 +127,8 @@ int main (int argc, char **argv) {
 		PTFFormat::track_t placement = *hit;
 		if (from == to || !ptf.set_position(placement, to)) {
 			fprintf(stderr, "Cannot move %s on %s: it would overlap another region or a fade, or its\n"
-				"playlist holds a position in ticks or a region with a sync point or no length\n",
+				"playlist holds a position in ticks, a region with a sync point or one\n"
+				"of length 0\n",
 				placement.reg.name.c_str(), track.c_str());
 			return 2;
 		}

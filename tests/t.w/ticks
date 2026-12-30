@@ -10,7 +10,8 @@ DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
 FILE=../../bins/TestMXF.ptx
 fail() { echo "$1"; echo "[FAIL]"; exit 1; }
-# check NAME BPM BASE SYNC START
+# check NAME BPM BASE SYNC START; BASE is ticks, samples, or empty for a
+# position in samples and a region of length 0.
 check() {
 	python3 - "$FILE" "$DIR/$1.ptx" "$2" "$3" "$4" <<'EOF' || fail "$1: cannot write the session"
 import struct
@@ -39,15 +40,14 @@ tempo = data.index(b"Const")
 while tempo >= 0:
     struct.pack_into("<d", data, tempo + 40, bpm)
     tempo = data.find(b"Const", tempo + 1)
+# The region's three-point data: a length of 3 bytes and nothing else.
+name = b"\x28\x26" + struct.pack("<I", 4) + b"sine"
+at = data.index(name + bytes([0, 0, 0x30, 0, 0])) + len(name)
 if base == "empty":
-    # The length of the region takes no bytes, as when it cannot be read.
-    name = b"\x28\x26" + struct.pack("<I", 4) + b"sine"
-    data[data.index(name + bytes([0, 0, 0x30, 0, 0])) + len(name) + 2] = 0
+    # The length takes no bytes, as when it cannot be read.
+    data[at + 2] = 0
 if sync:
-    # The region's three-point data: a length of 3 bytes and nothing else.
     # Add an offset in the file of 1000 and, between both, the sync point.
-    name = b"\x28\x26" + struct.pack("<I", 4) + b"sine"
-    at = data.index(name + bytes([0, 0, 0x30, 0, 0])) + len(name)
     added = struct.pack("<HH", 1000, sync)
     data[at + 1 : at + 3] = bytes([0x20, 0x32])
     data[at + 5 : at + 5] = added

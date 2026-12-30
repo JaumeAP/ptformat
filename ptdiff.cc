@@ -29,10 +29,10 @@
  * new UUID, and some saves renew every UUID, so a region removed and one
  * added with the same name and file are taken as the same region:
  * trimmed if its offset or length changed, unchanged otherwise. Reports
- * regions added,
- * removed, renamed and trimmed (offset, length or file changed), sync
- * points changed, and audio track placements added, removed and moved. Positions are in
- * samples and in h:mm:ss.sss from the start of the timeline.
+ * regions added, removed, renamed and trimmed (offset, length or file
+ * changed), sync points changed, and audio track placements added,
+ * removed and moved. Positions are in samples and in h:mm:ss.sss from
+ * the start of the timeline.
  *
  * Exit status: 0 no differences, 1 differences, 2 usage or read error.
  */
@@ -96,7 +96,7 @@ print_region(const char *tag, const PTFFormat::region_t& r)
 
 /* Report a sync point added, removed or moved; false when it is the same. */
 static bool
-sync_changed(const PTFFormat::region_t& a, const PTFFormat::region_t& b)
+report_sync(const PTFFormat::region_t& a, const PTFFormat::region_t& b)
 {
 	if (a.synced == b.synced && a.syncoffset == b.syncoffset)
 		return false;
@@ -150,7 +150,8 @@ int main (int argc, char **argv) {
 			print_region("       to", o->second);
 			ntrim++;
 		}
-		nsync += sync_changed(r->second, o->second);
+		if (report_sync(r->second, o->second))
+			nsync++;
 	}
 	for (region_map::const_iterator r = rb.begin(); r != rb.end(); ++r) {
 		if (ra.find(r->first) == ra.end())
@@ -176,7 +177,7 @@ int main (int argc, char **argv) {
 			print_region("       to", *o);
 			ntrim++;
 		}
-		if (sync_changed(*r, *o))
+		if (report_sync(*r, *o))
 			nsync++;
 		else if (!trimmed)
 			nreid++;
