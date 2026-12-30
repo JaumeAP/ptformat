@@ -274,7 +274,6 @@ PTFFormat::cleanup(void) {
 	_product = NULL;
 	_audiofiles.clear();
 	_regions.clear();
-	_syncs.clear();
 	_midiregions.clear();
 	_tracks.clear();
 	_miditracks.clear();
@@ -4051,6 +4050,9 @@ PTFFormat::parserest(void) {
 	bool found = false;
 	bool region_is_fade = false;
 	std::string regionname, trackname, midiregionname;
+	/* The sync point of each of _regions, as stored: the one of a region
+	 * found by find_region() is at its index. */
+	std::vector<uint64_t> syncs;
 	rindex = 0;
 
 	// Parse sources->regions
@@ -4122,7 +4124,7 @@ PTFFormat::parserest(void) {
 					}
 
 					_regions.push_back(r);
-					_syncs.push_back(sync);
+					syncs.push_back(sync);
 					rindex++;
 				}
 			}
@@ -4313,7 +4315,7 @@ PTFFormat::parserest(void) {
 									}
 									uint64_t stored = entry_stored(*e);
 									ti.ticks = in_ticks(stored);
-									ti.reg.startpos = stored_position(stored, _syncs[ti.reg.index]);
+									ti.reg.startpos = stored_position(stored, syncs[ti.reg.index]);
 									/* The entry's first byte is the mute of
 									 * this placement (per the pt_api format
 									 * notes, section 4.2). */

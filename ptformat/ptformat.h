@@ -821,9 +821,6 @@ private:
 
 	std::vector<wav_t>    _audiofiles;
 	std::vector<region_t> _regions;
-	/* The sync point of each of _regions, as stored: the one of a region
-	 * found by find_region() is at its index. */
-	std::vector<uint64_t> _syncs;
 	std::vector<region_t> _midiregions;
 	std::vector<track_t>  _tracks;
 	std::vector<track_t>  _miditracks;
