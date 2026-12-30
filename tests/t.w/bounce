@@ -48,6 +48,8 @@ tracks = [
     # A crossfade at sample 101, with a region that ends a sample before it
     # and one that starts a sample after it.
     ("Apart", [entry(0, TICKS), entry(CROSS, TICKS + ticks(101), True), entry(5, TICKS + ticks(102))]),
+    # The same crossfade at the end of a region of one sample, with none after.
+    ("Alone", [entry(0, TICKS), entry(4, TICKS + ticks(100)), entry(CROSS, TICKS + ticks(101), True)]),
     # A region that ends a sample late, one of one sample and a third one,
     # which starts at the end of the second or a sample after it.
     ("Between", [entry(2, TICKS + EARLY), entry(OUT, TICKS + EARLY + ticks(101), True),
@@ -68,7 +70,7 @@ with open(folder + "/ramp.wav", "wb") as f:
     f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<I", 16) + form)
     f.write(b"data" + struct.pack("<I", len(data)) + data)
 EOF
-for track in "Joined" "Fade out" "One sample" "Synced" "Crossed" "Apart" "Between" "Between late" "Samples" "Stereo"; do
+for track in "Joined" "Fade out" "One sample" "Synced" "Crossed" "Apart" "Alone" "Between" "Between late" "Samples" "Stereo"; do
 	../../ptbounce "$DIR/session.ptx" "$track" "$DIR/$track.wav" "$DIR" > /dev/null 2> "$DIR/$track.said" || fail "$track: not bounced"
 done
 for track in "Joined" "Between" "Between late"; do
@@ -108,6 +110,7 @@ check("Synced", ramp(500, 2) + fading)
 check("Crossed", ramp(0, 99) + [100 * 0.75 + 600 * 0.25, 101 * 0.25 + 601 * 0.75, 602] + ramp(501, 50))
 # Each region fades around its own edge.
 check("Apart", ramp(0, 99) + [100 * 0.75, 101 * 0.25, 501 * 0.25, 502 * 0.75] + ramp(502, 49))
+check("Alone", ramp(0, 100) + [501 * 0.75])
 faded = ramp(300, 90) + [v * g for v, g in zip(ramp(390, 10), reversed(up))]
 check("Between", faded + ramp(500, 1) + ramp(501, 50))
 check("Between late", faded + ramp(500, 2) + ramp(501, 50))

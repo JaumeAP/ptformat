@@ -87,12 +87,13 @@ from ptx import block, entry, fade, region, string, write_audio
 # their own: here 1, at sample 3000, of a region of 100.
 placed = block(0x100E, bytes(2), struct.pack("<IB", 1, 0), bytes([0x20, 0x10, 0, 0]), struct.pack("<HB", 3000, 1))
 older = block(0x1012, struct.pack("<I", 1), block(0x1011, string("One"), block(0x100F, placed, bytes(1))))
-write_audio(sys.argv[1], 96000, [region(0, 0, 1), region(1, 0, 100)], [fade(3, 1)],
-            [("One", [entry(0, 2000, True), entry(0, 2000)])], older)
+write_audio(sys.argv[1], 96000, [region(0, 0, 1), region(1, 0, 100)], [fade(3, 1), fade(1, 2, 1)],
+            [("One", [entry(0, 2000, True), entry(0, 2000), entry(1, 4000, True)])], older)
 EOF
 ../../ptftool -v "$DIR/96k.ptx" > "$DIR/96k" || fail "96k: session not read"
 grep -q '^`region 0` r(0) w(0) @ 0, 1 ' "$DIR/96k" || fail "96k: the region has no length"
 grep -q '^`One` t(0) (ramp.wav) @ 1500 + 0, 1$' "$DIR/96k" || fail "96k: the placement has no length"
 grep -q '^`One` in linear @ 1000, 1$' "$DIR/96k" || fail "96k: the fade has no length"
+grep -q '^`One` cross linear @ 1999, 1$' "$DIR/96k" || fail "96k: the crossfade has nothing before the cut"
 echo "[ OK ]"
 echo ""

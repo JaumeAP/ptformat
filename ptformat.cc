@@ -1093,7 +1093,7 @@ PTFFormat::stored_position(uint64_t stored) const {
 }
 
 /* A stored length in samples at the target rate: 0 only when it is 0, as
- * scaling must not leave a region with nothing. */
+ * scaling must not leave a region or a fade with nothing. */
 int64_t
 PTFFormat::stored_length(uint64_t stored) const {
 	return stored ? std::max((int64_t)1, (int64_t)(stored * _ratefactor)) : 0;
@@ -2852,7 +2852,7 @@ PTFFormat::parsefade(uint32_t index, fade_t& fade) {
 			fade.shape = _ptfunxored[pos + 1];
 			uint64_t length = (v2 > v1) ? v2 : v1;
 			fade.length = stored_length(length);
-			fade.split = (int64_t)(v1 * _ratefactor);
+			fade.split = stored_length(v1);
 			return true;
 		}
 	}
