@@ -27,7 +27,8 @@ def ticks(sample):
 
 
 regions = [region(0, 0, 100), region(1, 100, 50), region(2, 300, 101), region(3, 401, 50),
-           region(4, 500, 1), region(5, 501, 50), region(6, 501, 50, 1), region(7, 600, 2, 1)]
+           region(4, 500, 1), region(5, 501, 50), region(6, 501, 50, 1), region(7, 600, 2, 1),
+           region(8, 700, 2)]
 IN, OUT, CROSS = 0, 1, 2  # the fades below
 tracks = [
     # Regions 0 and 1 touch, and so do 2 and 3, an hour of ticks later.
@@ -40,16 +41,20 @@ tracks = [
                     entry(5, TICKS + HOUR + ticks(1))]),
     # The same with a sync point: the region that fades in starts at sample 3,
     # and the fade reads at 2, between it and the region of one sample at 1.
-    ("Synced", [entry(4, TICKS + 62), entry(IN, TICKS + 104, True), entry(6, TICKS + 146)]),
+    ("Synced", [entry(4, TICKS + ticks(1.5)), entry(IN, TICKS + ticks(2.496), True), entry(6, TICKS + ticks(3.504))]),
     # A crossfade read at sample 101, between the cut at 100, which is its
     # own, and the one at 102.
-    ("Crossed", [entry(0, TICKS), entry(CROSS, TICKS + 4188, True), entry(7, TICKS + 4229),
-                 entry(5, TICKS + 4270)]),
+    ("Crossed", [entry(0, TICKS), entry(CROSS, TICKS + ticks(100.512), True), entry(7, TICKS + ticks(101.496)),
+                 entry(5, TICKS + ticks(102.48))]),
     # A crossfade at sample 101, with a region that ends a sample before it
     # and one that starts a sample after it.
     ("Apart", [entry(0, TICKS), entry(CROSS, TICKS + ticks(101), True), entry(5, TICKS + ticks(102))]),
     # The same with regions that overlap by two samples, the cut in the middle.
     ("Overlap", [entry(0, TICKS), entry(CROSS, TICKS + ticks(99), True), entry(5, TICKS + ticks(98))]),
+    # The same with a second region of two samples: both end at the same one.
+    ("Overlap short", [entry(0, TICKS), entry(CROSS, TICKS + ticks(99), True), entry(8, TICKS + ticks(98))]),
+    # That second region with none before it.
+    ("Alone short", [entry(CROSS, TICKS + ticks(99), True), entry(8, TICKS + ticks(98))]),
     # A crossfade at the end of a region of one sample, with none after.
     ("Alone", [entry(0, TICKS), entry(4, TICKS + ticks(100)), entry(CROSS, TICKS + ticks(101), True)]),
     # A region that ends a sample late, one of one sample and a third one,
@@ -74,7 +79,7 @@ with open(folder + "/ramp.wav", "wb") as f:
     f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<I", 16) + form)
     f.write(b"data" + struct.pack("<I", len(data)) + data)
 EOF
-for track in "Joined" "Fade out" "One sample" "Synced" "Crossed" "Apart" "Overlap" "Alone" "Between" "Between late" "Samples" "First" "Stereo"; do
+for track in "Joined" "Fade out" "One sample" "Synced" "Crossed" "Apart" "Overlap" "Overlap short" "Alone short" "Alone" "Between" "Between late" "Samples" "First" "Stereo"; do
 	../../ptbounce "$DIR/session.ptx" "$track" "$DIR/$track.wav" "$DIR" > /dev/null 2> "$DIR/$track.said" || fail "$track: not bounced"
 done
 for track in "Joined" "Between" "Between late"; do
@@ -116,6 +121,9 @@ check("Crossed", ramp(0, 99) + [100 * 0.75 + 600 * 0.25, 101 * 0.25 + 601 * 0.75
 # stops before it.
 check("Apart", ramp(0, 100) + [101 * 0.75 + 500 * 0.25, 102 * 0.25 + 501 * 0.75] + ramp(501, 50))
 check("Overlap", ramp(0, 98) + [99 * 0.75 + 502 * 0.25, 100 * 0.25 + 503 * 0.75] + ramp(503, 48))
+check("Overlap short", ramp(0, 98) + [99 * 0.75 + 701 * 0.25, 100 * 0.25 + 702 * 0.75])
+# With no other side the crossfade goes around the region's own end.
+check("Alone short", [701, 702 * 0.75])
 check("Alone", ramp(0, 100) + [501 * 0.75])
 faded = ramp(300, 90) + [v * g for v, g in zip(ramp(390, 10), reversed(up))]
 check("Between", faded + ramp(500, 1) + ramp(501, 50))
