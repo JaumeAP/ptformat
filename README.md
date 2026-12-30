@@ -54,6 +54,8 @@ To test that nothing has broken since code has been changed:
 	make
 	./ptreg
 
+Some of the tests write their own session and need `python3`.
+
 
 Dummy audio file generation
 ===========================

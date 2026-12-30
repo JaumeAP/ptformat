@@ -47,13 +47,13 @@ lane_name(PTFFormat::lane_kind kind)
 	switch (kind) {
 	case PTFFormat::LANE_LEVEL: return " (level)";
 	case PTFFormat::LANE_MUTE: return " (mute)";
+	case PTFFormat::LANE_LFE: return " (LFE level)";
 	case PTFFormat::LANE_OBJECT: return " (object)";
 	case PTFFormat::LANE_PAN_REAR: return " (rear left/right)";
 	case PTFFormat::LANE_PAN_FRONT_REAR: return " (front/rear)";
 	case PTFFormat::LANE_PAN_HEIGHT: return " (height)";
 	case PTFFormat::LANE_PAN_SIZE: return " (size)";
 	case PTFFormat::LANE_PAN:
-	case PTFFormat::LANE_BEFORE_PAN:
 	case PTFFormat::LANE_AFTER_PAN:
 	case PTFFormat::LANE_UNKNOWN: break;
 	}
@@ -145,6 +145,8 @@ int main (int argc, char **argv) {
 				a->length);
 			if (verbose) {
 				printf(" c(%u)", a->channel);
+				if (a->syncoffset)
+					printf(" sync(%" PRId64 ")", a->syncoffset);
 				if (!a->uid.empty())
 					printf(" uid(%s)", a->uid.c_str());
 				if (a->gain != 0)

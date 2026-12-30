@@ -1,20 +1,22 @@
 #!/bin/sh
 
-# Audio placed in ticks: no session seen has any, so store the position
-# of the region in a copy as ticks, at two tempos, and check that ptftool
-# gives it in samples and that ptmove refuses the move that the test
+# Audio placed in ticks or by a sync point: no session seen has any, so
+# store the position of the region in a copy as ticks, at two tempos, or
+# give the region a sync point one second in, and check that ptftool gives
+# its start in samples and that ptmove refuses the move that the test
 # "move" makes in the original.
-echo "PT12 audio region placed in ticks"
+echo "PT12 audio region placed in ticks or by a sync point"
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
 FILE=../../bins/TestMXF.ptx
 fail() { echo "$1"; echo "[FAIL]"; exit 1; }
-for bpm in 120 60; do
-	python3 - "$FILE" "$DIR/$bpm.ptx" $bpm <<'EOF' || fail "cannot write the session"
+# check NAME BPM BASE SYNC START
+check() {
+	python3 - "$FILE" "$DIR/$1.ptx" "$2" "$3" "$4" <<'EOF' || fail "$1: cannot write the session"
 import struct
 import sys
 
-source, target, bpm = sys.argv[1], sys.argv[2], float(sys.argv[3])
+source, target, bpm, base, sync = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], int(sys.argv[5])
 with open(source, "rb") as f:
     data = bytearray(f.read())
 # Pro Tools 10 on: one key byte per 4096 bytes, from byte 0x14.
@@ -30,22 +32,43 @@ crypt()
 # The 0x104f of region 0 at sample 226560: 9.44 quarter notes at 120 bpm.
 entry = data.index(b"\x4f\x10\0\0" + struct.pack("<IBQ", 0, 0, 226560))
 # As the MIDI entries store ticks: offset by 10^12, 0x40 in the top byte.
-struct.pack_into("<Q", data, entry + 9, 10**12 + 9062400 | 0x40 << 56)
+if base == "ticks":
+    struct.pack_into("<Q", data, entry + 9, 10**12 + 9062400 | 0x40 << 56)
 # The session can hold the tempo map twice; the tempo is at +40 of an event.
 tempo = data.index(b"Const")
 while tempo >= 0:
     struct.pack_into("<d", data, tempo + 40, bpm)
     tempo = data.find(b"Const", tempo + 1)
+if sync:
+    # The region's three-point data: a length of 3 bytes and nothing else.
+    # Add an offset in the file of 1000 and, between both, the sync point.
+    name = b"\x28\x26" + struct.pack("<I", 4) + b"sine"
+    at = data.index(name + bytes([0, 0, 0x30, 0, 0])) + len(name)
+    added = struct.pack("<HH", 1000, sync)
+    data[at + 1 : at + 3] = bytes([0x20, 0x32])
+    data[at + 5 : at + 5] = added
+    # The blocks around it grow: the region, its definition and the list.
+    for content in (0x2628, 0x2629, 0x262A):
+        size = data.rindex(struct.pack("<H", content), 0, at) - 4
+        struct.pack_into("<I", data, size, struct.unpack_from("<I", data, size)[0] + len(added))
 crypt()
 with open(target, "wb") as f:
     f.write(data)
 EOF
-	../../ptftool -v "$DIR/$bpm.ptx" > "$DIR/$bpm" || fail "session not read"
-	grep -q "^@ 0: $bpm\$" "$DIR/$bpm" || fail "tempo $bpm not set"
-done
-grep -q '^`sine` t(0) r(0) @ 226560$' "$DIR/120" || fail "wrong at 120 bpm"
-grep -q '^`sine` t(0) r(0) @ 453120$' "$DIR/60" || fail "wrong at 60 bpm"
-../../ptmove "$DIR/120.ptx" "$DIR/moved.ptx" sine 226560 300000 > /dev/null 2>&1 && fail "moved a region in ticks"
-[ -e "$DIR/moved.ptx" ] && fail "refused edit wrote a file"
+	../../ptftool -v "$DIR/$1.ptx" > "$DIR/$1" || fail "$1: session not read"
+	grep -q "^@ 0: $2\$" "$DIR/$1" || fail "$1: tempo not set"
+	if [ "$4" -gt 0 ]; then
+		grep -q "^\`sine\` r(0) w(0) @ 1000, 96000 c(0) sync($4) " "$DIR/$1" || fail "$1: wrong region"
+	fi
+	grep -q "^\`sine\` t(0) r(0) @ $5\$" "$DIR/$1" || fail "$1: wrong start"
+	../../ptmove "$DIR/$1.ptx" "$DIR/moved.ptx" sine "$5" 300000 > "$DIR/said" 2>&1
+	[ $? -eq 2 ] || fail "$1: move not refused"
+	grep -q '^Cannot move sine on sine: ' "$DIR/said" || fail "$1: refused for another reason"
+	[ -e "$DIR/moved.ptx" ] && fail "$1: refused edit wrote a file"
+}
+check ticks120 120 ticks 0 226560
+check ticks60 60 ticks 0 453120
+check sync 120 samples 48000 178560
+check ticks60sync 60 ticks 48000 405120
 echo "[ OK ]"
 echo ""

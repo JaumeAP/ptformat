@@ -105,6 +105,10 @@ public:
 		int64_t     startpos;
 		int64_t     sampleoffset;
 		int64_t     length;
+		/* The sync point, in samples from the start of the region; 0
+		 * without one. Pro Tools places such a region by it; startpos in
+		 * tracks() is where the region starts. */
+		int64_t     syncoffset;
 		wav_t       wave;
 		/* Channel of wave this region plays; read from PT10 on, 0 before. */
 		uint32_t    channel;
@@ -134,7 +138,7 @@ public:
 			std::transform (b.begin(), b.end(), b.begin(), ::tolower);
 			return a < b;
 		}
-		region_t (uint16_t idx = 0) : index (idx), startpos (0), sampleoffset (0), length (0), channel (0), gain (0), muted (false) {}
+		region_t (uint16_t idx = 0) : index (idx), startpos (0), sampleoffset (0), length (0), syncoffset (0), channel (0), gain (0), muted (false) {}
 	};
 
 	/* A memory location: its number, name and position in samples at the
@@ -320,7 +324,7 @@ public:
 
 	/* What an automation lane holds. The lanes of a slot after the mute
 	 * are told apart by their place around the slot's panners, because
-	 * some sessions lack LANE_BEFORE_PAN and the numbers shift. */
+	 * some sessions lack LANE_LFE and the numbers shift. */
 	enum lane_kind {
 		/* Any lane not listed below. In a panner of 14: lanes 3 to 7
 		 * (100 in every session seen), 10 (1) and 11 to 13 (0), with
@@ -332,9 +336,11 @@ public:
 		/* The mute of the slot, 0 or 1: with a single point it equals
 		 * route_t::muted in every slot of the sessions seen. */
 		LANE_MUTE,
-		/* The lane between the mute and the panners, in dB: -144 in
-		 * every session seen, so it may be the LFE level. */
-		LANE_BEFORE_PAN,
+		/* The lane between the mute and the panners: the LFE level, in
+		 * dB, as two other readers of the format name it (ptxlib and
+		 * ptx-session-kit). -144 in every session seen, so not checked
+		 * in Pro Tools. */
+		LANE_LFE,
 		/* The first lane after the panners: 0 in every session seen,
 		 * meaning not known. */
 		LANE_AFTER_PAN,
@@ -366,7 +372,7 @@ public:
 	 * single point at 0 holds a fixed value.
 	 *
 	 * Values are the stored integers, except in LANE_LEVEL and
-	 * LANE_BEFORE_PAN, stored in tenths of dB and given in dB. The layout
+	 * LANE_LFE, stored in tenths of dB and given in dB. The layout
 	 * comes from the format notes of the pt_api project, and every lane
 	 * of the sessions seen matches it. Pan lanes after the first are not
 	 * in those notes. */
@@ -443,8 +449,9 @@ public:
 
 	/* In tracks(), reg.startpos is in samples at the target rate also for
 	 * a track in ticks, following tempos(), and so is the start of
-	 * fades(). No session seen has audio placed in ticks, so this is not
-	 * checked in Pro Tools. In miditracks() it is a tick count, scaled
+	 * fades(). No session seen has audio placed in ticks; the conversion
+	 * matches the one public example, a position in both units (issue 33
+	 * of zamaudio/ptformat). In miditracks() it is a tick count, scaled
 	 * by the target rate over the session's.
 	 *
 	 * entry is where the placement is stored in the decrypted session
@@ -538,8 +545,9 @@ public:
 	bool set_input(const std::string& id, const std::string& input);
 
 	/* set_position(), split_region() and add_fade() also return false
-	 * when an entry of the placement's playlist is placed in ticks or is
-	 * shorter than 47 bytes, a layout they were not tried on. */
+	 * when an entry of the placement's playlist is placed in ticks, plays
+	 * a region with a sync point or is shorter than 47 bytes, layouts they
+	 * were not tried on. */
 
 	/* Move one placement of tracks() to pos, in samples at the target
 	 * rate, from 00:00:00:00: the 8-byte position of its 0x104f entry
@@ -848,6 +856,8 @@ private:
 	void parsemarkers(void);
 	void parseplugins(void);
 	void read_params(const block_t& b, std::vector<param_t>& params);
+	bool read_lane(uint32_t pl, uint32_t len, std::vector<parampoint_t>& points) const;
+	bool read_mixer_lane(const block_t& b, float scale, std::vector<autopoint_t>& points) const;
 	void read_chunks(const block_t& b, std::vector<chunk_t>& chunks);
 	void read_text_settings(chunk_t& ch);
 	void parsegroups(void);
@@ -877,7 +887,7 @@ private:
 	void dump_block(struct block_t& b, int level);
 	bool parse_version();
 	void parse_region_info(uint32_t j, block_t& blk, region_t& r);
-	void parse_three_point(uint32_t j, uint64_t& start, uint64_t& offset, uint64_t& length);
+	void parse_three_point(uint32_t j, uint64_t& start, uint64_t& offset, uint64_t& length, uint64_t& sync);
 	bool parse_placement(uint32_t j, uint32_t end, uint64_t& start, uint64_t& length);
 	uint8_t gen_xor_delta(uint8_t xor_value, uint8_t mul, bool negative) const;
 	/* A 0x1050 entry of a playlist: where it is stored, where its 0x104f
@@ -890,6 +900,7 @@ private:
 	bool is_fade_entry(const block_t& entry, const block_t& parent) const;
 	bool in_file(uint64_t pos, uint32_t n) const;
 	int64_t ticks_to_samples(uint64_t ticks) const;
+	int64_t stored_position(uint64_t stored) const;
 	int64_t entry_position(const block_t& entry) const;
 	bool playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_slot>& slots, size_t& self);
 	bool reparse(void);
