@@ -112,9 +112,6 @@ public:
 		 * and older versions use it, so there it is not applied. */
 		bool        synced;
 		int64_t     syncoffset;
-		/* syncoffset as stored, at the rate of the session: for the
-		 * parser, others want syncoffset. */
-		uint64_t    syncstored;
 		wav_t       wave;
 		/* Channel of wave this region plays; read from PT10 on, 0 before. */
 		uint32_t    channel;
@@ -144,7 +141,7 @@ public:
 			std::transform (b.begin(), b.end(), b.begin(), ::tolower);
 			return a < b;
 		}
-		region_t (uint16_t idx = 0) : index (idx), startpos (0), sampleoffset (0), length (0), synced (false), syncoffset (0), syncstored (0), channel (0), gain (0), muted (false) {}
+		region_t (uint16_t idx = 0) : index (idx), startpos (0), sampleoffset (0), length (0), synced (false), syncoffset (0), channel (0), gain (0), muted (false) {}
 	};
 
 	/* A memory location: its number, name and position in samples at the
@@ -438,7 +435,8 @@ public:
 	/* A fade on an audio track. type is 3 for a fade-in (it starts where
 	 * a region starts), 2 for a fade-out (it ends where a region ends)
 	 * and 1 for a crossfade (across the cut where one region ends and the
-	 * next starts). start and length are in samples at the target rate.
+	 * next starts). start and length are in samples at the target rate;
+	 * start is below 0 when the fade begins before the session does.
 	 * Before this was corrected, start held the end of a fade-out and the
 	 * cut of a crossfade. For a
 	 * crossfade, split is the part of length before the cut; otherwise it
@@ -823,6 +821,8 @@ private:
 
 	std::vector<wav_t>    _audiofiles;
 	std::vector<region_t> _regions;
+	/* The sync point of each of _regions, as stored. */
+	std::vector<uint64_t> _syncs;
 	std::vector<region_t> _midiregions;
 	std::vector<track_t>  _tracks;
 	std::vector<track_t>  _miditracks;
@@ -912,7 +912,7 @@ private:
 	bool parse_block_at(uint32_t pos, struct block_t *b, struct block_t *parent, int level);
 	void dump_block(struct block_t& b, int level);
 	bool parse_version();
-	void parse_region_info(uint32_t j, block_t& blk, region_t& r);
+	uint64_t parse_region_info(uint32_t j, block_t& blk, region_t& r);
 	struct three_point_t {
 		uint64_t offset, sync, length, start;
 		bool synced;
@@ -931,9 +931,8 @@ private:
 	bool is_fade_entry(const block_t& entry, const block_t& parent) const;
 	bool in_file(uint64_t pos, uint32_t n) const;
 	int64_t ticks_to_samples(uint64_t ticks, double less = 0) const;
-	int64_t stored_position(uint64_t stored) const;
+	int64_t stored_position(uint64_t stored, uint64_t sync = 0) const;
 	int64_t stored_length(uint64_t stored) const;
-	int64_t region_start(uint64_t stored, const region_t& r) const;
 	uint64_t entry_stored(const block_t& entry) const;
 	bool playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_slot>& slots, size_t& self);
 	bool reparse(void);

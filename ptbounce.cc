@@ -389,7 +389,7 @@ make_spans(const vector<PTFFormat::track_t>& placed, const vector<PTFFormat::fad
 			else if (fd->type == 2)
 				before = at_edge(ends, spans, chans[c], fd->start + trail, -1);
 			else if (fd->type == 3)
-				after = at_edge(starts, spans, chans[c], fd->start + lead, 1);
+				after = at_edge(starts, spans, chans[c], fd->start, 1);
 			for (size_t i = 0; i < before.size(); i++) {
 				span& sp = spans[before[i]];
 				ramp.start = own_cut ? fd->start : sp.t.reg.startpos + sp.t.reg.length - trail;

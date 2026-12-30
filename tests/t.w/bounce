@@ -41,7 +41,7 @@ tracks = [
                     entry(5, TICKS + HOUR + ticks(1))]),
     # The same with a sync point: the region that fades in starts at sample 3,
     # and the fade reads at 2, between it and the region of one sample at 1.
-    ("Synced", [entry(4, TICKS + ticks(1.5)), entry(IN, TICKS + ticks(2.496), True), entry(6, TICKS + ticks(3.504))]),
+    ("Synced", [entry(4, TICKS + ticks(1.488)), entry(IN, TICKS + ticks(2.496), True), entry(6, TICKS + ticks(3.504))]),
     # A crossfade read at sample 101, between the cut at 100, which is its
     # own, and the one at 102.
     ("Crossed", [entry(0, TICKS), entry(CROSS, TICKS + ticks(100.512), True), entry(7, TICKS + ticks(101.496)),

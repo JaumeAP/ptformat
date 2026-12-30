@@ -274,6 +274,7 @@ PTFFormat::cleanup(void) {
 	_product = NULL;
 	_audiofiles.clear();
 	_regions.clear();
+	_syncs.clear();
 	_midiregions.clear();
 	_tracks.clear();
 	_miditracks.clear();
@@ -1055,7 +1056,9 @@ PTFFormat::in_file(uint64_t pos, uint32_t n) const {
 }
 
 /* Ticks from the start of the timeline to samples at the target rate,
- * following the tempo map; 120 bpm, Pro Tools' default, without one. */
+ * following the tempo map; 120 bpm, Pro Tools' default, without one. less,
+ * in samples at the target rate, is taken off before rounding; the result
+ * is never below 0. */
 int64_t
 PTFFormat::ticks_to_samples(uint64_t ticks, double less) const {
 	double samples = 0, bpm = 120;
@@ -1084,12 +1087,15 @@ in_ticks(uint64_t stored) {
 	return stored >= ZERO_TICKS;
 }
 
-/* A stored position in samples at the target rate. */
+/* A stored position in samples at the target rate. For a region placed by
+ * its sync point, sync is that point as stored, and the result is where the
+ * region starts: the point is taken off before rounding, so that it is done
+ * only once, and the result is never below 0. */
 int64_t
-PTFFormat::stored_position(uint64_t stored) const {
+PTFFormat::stored_position(uint64_t stored, uint64_t sync) const {
 	if (in_ticks(stored))
-		return ticks_to_samples(stored - ZERO_TICKS);
-	return (int64_t)(stored * _ratefactor);
+		return ticks_to_samples(stored - ZERO_TICKS, sync * _ratefactor);
+	return stored > sync ? (int64_t)((stored - sync) * _ratefactor) : 0;
 }
 
 /* A stored length in samples at the target rate: 0 only when it is 0, as
@@ -1097,16 +1103,6 @@ PTFFormat::stored_position(uint64_t stored) const {
 int64_t
 PTFFormat::stored_length(uint64_t stored) const {
 	return stored ? std::max((int64_t)1, (int64_t)(stored * _ratefactor)) : 0;
-}
-
-/* Where a region starts, in samples at the target rate, from the position
- * stored for it: that of its sync point when it has one. The point is
- * taken off before rounding, so that it is done only once. */
-int64_t
-PTFFormat::region_start(uint64_t stored, const region_t& r) const {
-	if (in_ticks(stored))
-		return ticks_to_samples(stored - ZERO_TICKS, r.syncstored * _ratefactor);
-	return stored > r.syncstored ? stored_position(stored - r.syncstored) : 0;
 }
 
 /* The position a 0x104f entry of 17 bytes or more holds, as stored (see
@@ -3999,7 +3995,8 @@ PTFFormat::parse_placement(uint32_t j, uint32_t end, uint64_t& start, uint64_t& 
 	return true;
 }
 
-void
+/* Fill r from the region info; the sync point is returned as stored. */
+uint64_t
 PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
 	uint64_t findex;
 	three_point_t t = parse_three_point(j);
@@ -4039,11 +4036,11 @@ PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
 	r.startpos = (int64_t)(t.start*_ratefactor);
 	r.sampleoffset = (int64_t)(t.offset*_ratefactor);
 	r.syncoffset = (int64_t)(t.sync*_ratefactor);
-	r.syncstored = t.sync;
 	r.synced = t.synced;
 	r.length = stored_length(t.length);
 	r.wave = f;
 	r.midi = m;
+	return t.sync;
 }
 
 bool
@@ -4077,7 +4074,7 @@ PTFFormat::parserest(void) {
 
 					r.name = regionname;
 					r.index = rindex;
-					parse_region_info(j, *d, r);
+					_syncs.push_back(parse_region_info(j, *d, r));
 
 					/* The first child of a PT10+ region ends with: a 0x2a
 					 * marker and the 8-byte id of the track the region was
@@ -4288,9 +4285,10 @@ PTFFormat::parserest(void) {
 									int64_t before = fd.type == 2 ? fd.length : fd.type == 1 ? fd.split : 0;
 									fd.start = stored_position(entry_stored(*e)) - before;
 									/* At a lower rate stored_length() can have
-									 * rounded one sample up from nothing. Any
-									 * other start below 0 is right: ptbounce
-									 * finds the fade's region by it. */
+									 * rounded up from nothing, and only to one
+									 * sample: hence the 1. Any other start
+									 * below 0 is right: ptbounce finds the
+									 * fade's region by it. */
 									if (before == 1 && _ratefactor < 1)
 										fd.start = std::max((int64_t)0, fd.start);
 									_fades.push_back(fd);
@@ -4314,7 +4312,7 @@ PTFFormat::parserest(void) {
 									}
 									uint64_t stored = entry_stored(*e);
 									ti.ticks = in_ticks(stored);
-									ti.reg.startpos = region_start(stored, ti.reg);
+									ti.reg.startpos = stored_position(stored, _syncs[ti.reg.index]);
 									/* The entry's first byte is the mute of
 									 * this placement (per the pt_api format
 									 * notes, section 4.2). */
