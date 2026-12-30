@@ -6,3 +6,5 @@ One line per finding, its file first: the next change of that file fixes it.
 - `ptformat.cc`: `region_start()` repeats the branch of `stored_position()`, and the `less` of `ticks_to_samples()` (samples at the target rate, never below 0) is not documented.
 - `ptformat/ptformat.h`: `region_t::syncstored` is only for the parser but public; it could be kept next to `_regions`.
 - `tests/t.w/bounce`: the tracks "Synced" and "Crossed" use bare ticks instead of `ticks()`.
+- `ptbounce.cc`: `make_spans()` finds the two sides of a fade and places its ramps; the search could be a function of its own.
+- `ptbounce.cc`: in `make_spans()`, when a region of two samples starts a sample before the cut of a crossfade in ticks, and the one before it ends a sample after that cut, both end at the same sample, so the second is taken for the first side and gets no fade-in.

@@ -241,8 +241,8 @@ struct fade {
 	}
 };
 
-/* A placement with the fades that touch it, and the samples it covers:
- * past its own edges where a crossfade reaches. */
+/* A placement with the fades that touch it, and the samples it covers: to
+ * the ends of its crossfades, not to its own edges. */
 struct span {
 	PTFFormat::track_t t;
 	int64_t from;
@@ -303,7 +303,8 @@ at_edge(const edges& known, const vector<span>& spans, uint16_t channel, int64_t
  * a region starts, a fade-out ends where one ends, and a crossfade's cut is
  * where one ends and the next starts. Fades are matched on every channel of
  * the track, as Pro Tools fades all channels together. Across a crossfade
- * each region plays on from its file past its own edge. */
+ * each region plays from its file to the end of the fade, mostly past its
+ * own edge. */
 static vector<span>
 make_spans(const vector<PTFFormat::track_t>& placed, const vector<PTFFormat::fade_t>& fades,
 	const string& track, const vector<uint16_t>& chans)

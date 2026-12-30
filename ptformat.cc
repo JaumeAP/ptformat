@@ -4290,8 +4290,9 @@ PTFFormat::parserest(void) {
 										fd.start -= fd.length;
 									else if (fd.type == 1)
 										fd.start -= fd.split;
-									/* stored_length() can round up by one. */
-									if (fd.start == -1)
+									/* At a lower rate stored_length() can
+									 * round up by one. */
+									if (fd.start == -1 && _ratefactor < 1)
 										fd.start = 0;
 									_fades.push_back(fd);
 								}

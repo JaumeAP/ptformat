@@ -50,7 +50,7 @@ tracks = [
     ("Apart", [entry(0, TICKS), entry(CROSS, TICKS + ticks(101), True), entry(5, TICKS + ticks(102))]),
     # The same with regions that overlap by two samples, the cut in the middle.
     ("Overlap", [entry(0, TICKS), entry(CROSS, TICKS + ticks(99), True), entry(5, TICKS + ticks(98))]),
-    # The same crossfade at the end of a region of one sample, with none after.
+    # A crossfade at the end of a region of one sample, with none after.
     ("Alone", [entry(0, TICKS), entry(4, TICKS + ticks(100)), entry(CROSS, TICKS + ticks(101), True)]),
     # A region that ends a sample late, one of one sample and a third one,
     # which starts at the end of the second or a sample after it.
@@ -60,19 +60,21 @@ tracks = [
                       entry(4, TICKS + EARLY + ticks(101)), entry(5, TICKS + EARLY + ticks(101) + 42)]),
     # In samples a gap and an overlap of one sample are there on purpose.
     ("Samples", [entry(0, 0), entry(1, 101), entry(2, 1000), entry(3, 1100)]),
+    # A fade-out longer than all there is before its end.
+    ("First", [entry(4, 0), entry(3, 1, True)]),
     # Only the first channel has a region that moves the end of the one before.
     ("Stereo", [entry(0, TICKS + LATE), entry(OUT, TICKS + LATE + ticks(100), True),
                 entry(1, TICKS + LATE + ticks(100))],
      [entry(0, TICKS + LATE), entry(OUT, TICKS + LATE + ticks(100), True)]),
 ]
-write_audio(folder + "/session.ptx", 48000, regions, [fade(3, 10), fade(2, 10), fade(1, 2, 1)], tracks)
+write_audio(folder + "/session.ptx", 48000, regions, [fade(3, 10), fade(2, 10), fade(1, 2, 1), fade(2, 2)], tracks)
 data = struct.pack("<1000f", *[i + 1 for i in range(1000)])
 form = struct.pack("<HHIIHH", 3, 1, 48000, 192000, 4, 32)
 with open(folder + "/ramp.wav", "wb") as f:
     f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<I", 16) + form)
     f.write(b"data" + struct.pack("<I", len(data)) + data)
 EOF
-for track in "Joined" "Fade out" "One sample" "Synced" "Crossed" "Apart" "Overlap" "Alone" "Between" "Between late" "Samples" "Stereo"; do
+for track in "Joined" "Fade out" "One sample" "Synced" "Crossed" "Apart" "Overlap" "Alone" "Between" "Between late" "Samples" "First" "Stereo"; do
 	../../ptbounce "$DIR/session.ptx" "$track" "$DIR/$track.wav" "$DIR" > /dev/null 2> "$DIR/$track.said" || fail "$track: not bounced"
 done
 for track in "Joined" "Between" "Between late"; do
@@ -119,6 +121,7 @@ faded = ramp(300, 90) + [v * g for v, g in zip(ramp(390, 10), reversed(up))]
 check("Between", faded + ramp(500, 1) + ramp(501, 50))
 check("Between late", faded + ramp(500, 2) + ramp(501, 50))
 check("Samples", ramp(0, 100) + [0] + ramp(100, 50) + [0] * 849 + ramp(300, 100) + ramp(401, 50))
+check("First", [501 * 0.25])
 # The first channel plays one sample more, as in "Joined", and the fade-out
 # of each ends where its region does.
 left = ramp(0, 91) + [v * g for v, g in zip(ramp(91, 10), reversed(up))] + ramp(100, 50)
