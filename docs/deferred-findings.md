@@ -9,4 +9,4 @@ One line per finding, its file first: the next change of that file fixes it.
 4. `ptformat.cc`, `parserest()`: a short 0x104f at the end of the file is read past the end (upstream). Skip entries with `block_size < 17`.
 5. `ptformat.cc`, `parse_placement()`: values that are too large overflow `int64_t` (upstream). Limit them.
 6. `ptformat.cc`, `parseblocks()`: `block_size` is used uninitialised, so one stray byte between blocks can make it miss the next block. Set it to 0 first.
-7. `ptformat.cc`, `parseaudio()` and `parsemidi()`: some reads just after a child block have no bounds check. Check them against `_len`.
+7. `ptformat.cc`, `parse_region_info()` and `parsemidi()`: some reads just after a child block have no bounds check. Check them against `_len`.
