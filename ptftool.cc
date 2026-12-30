@@ -39,8 +39,8 @@ join(const vector<string>& parts)
 	return s;
 }
 
-/* What an automation lane holds, for the lanes whose number does not say
- * it (see PTFFormat::automation_t). */
+/* The name to print after a lane's number; empty for LANE_PAN, which the
+ * line names already, and for the lanes whose meaning is not known. */
 static const char *
 lane_name(PTFFormat::lane_kind kind)
 {
@@ -52,8 +52,12 @@ lane_name(PTFFormat::lane_kind kind)
 	case PTFFormat::LANE_PAN_FRONT_REAR: return " (front/rear)";
 	case PTFFormat::LANE_PAN_HEIGHT: return " (height)";
 	case PTFFormat::LANE_PAN_SIZE: return " (size)";
-	default: return "";
+	case PTFFormat::LANE_PAN:
+	case PTFFormat::LANE_BEFORE_PAN:
+	case PTFFormat::LANE_AFTER_PAN:
+	case PTFFormat::LANE_UNKNOWN: break;
 	}
+	return "";
 }
 
 int main (int argc, char **argv) {

@@ -3157,6 +3157,51 @@ read_lane(unsigned char *buf, uint32_t offset, uint32_t block_size, bool bigendi
 	return true;
 }
 
+/* What a lane directly under a mixer slot holds. lane counts from 0;
+ * after counts the lanes since the slot's panners (the 0x260c blocks),
+ * this one included, and is 0 before them. */
+static PTFFormat::lane_kind
+slot_lane_kind(uint16_t lane, uint16_t after)
+{
+	if (after)
+		return after == 1 ? PTFFormat::LANE_AFTER_PAN : after == 2 ? PTFFormat::LANE_OBJECT : PTFFormat::LANE_UNKNOWN;
+	switch (lane) {
+	case 0: return PTFFormat::LANE_LEVEL;
+	case 1: return PTFFormat::LANE_MUTE;
+	case 2: return PTFFormat::LANE_BEFORE_PAN;
+	}
+	return PTFFormat::LANE_UNKNOWN;
+}
+
+/* What lane number lane (from 0) of a panner with total lanes holds. */
+static PTFFormat::lane_kind
+pan_lane_kind(uint16_t lane, size_t total)
+{
+	if (lane == 0)
+		return PTFFormat::LANE_PAN;
+	if (lane == 1)
+		return PTFFormat::LANE_PAN_REAR;
+	if (total != 14)
+		return PTFFormat::LANE_UNKNOWN;
+	switch (lane) {
+	case 2: return PTFFormat::LANE_PAN_FRONT_REAR;
+	case 8: return PTFFormat::LANE_PAN_HEIGHT;
+	case 9: return PTFFormat::LANE_PAN_SIZE;
+	}
+	return PTFFormat::LANE_UNKNOWN;
+}
+
+/* The number of children of a block of one type. A template because
+ * block_t is private to PTFFormat. */
+template <class Block> static size_t
+count_children(const Block& b, uint16_t content_type)
+{
+	size_t n = 0;
+	for (size_t i = 0; i < b.child.size(); i++)
+		n += (b.child[i].content_type == content_type);
+	return n;
+}
+
 /* The parameters of an inserted plugin: each is a 0x260f somewhere under
  * the insert's 0x2616, holding a 0x260b lane laid out like a 0x260a
  * (see read_lane) except that the 4 bytes after the count give the size
@@ -3513,9 +3558,8 @@ PTFFormat::parseplugins(void) {
 						automation_t au;
 						au.lane = lane++;
 						if (panned)
-							au.kind = (++after == 2) ? LANE_OBJECT : LANE_UNKNOWN;
-						else if (au.lane <= 2)
-							au.kind = (au.lane == 0) ? LANE_LEVEL : (au.lane == 1) ? LANE_MUTE : LANE_BEFORE_PAN;
+							after++;
+						au.kind = slot_lane_kind(au.lane, after);
 						bool db = (au.kind == LANE_LEVEL || au.kind == LANE_BEFORE_PAN);
 						if (!read_lane(_ptfunxored, z->offset, z->block_size, is_bigendian, _ratefactor, db ? 10.0f : 1.0f, au.points))
 							continue;
@@ -3538,10 +3582,7 @@ PTFFormat::parseplugins(void) {
 						if (side < 2)
 							side++;
 						uint16_t planes = 0;
-						size_t total = 0;
-						for (vector<PTFFormat::block_t>::iterator w = z->child.begin();
-								w != z->child.end(); ++w)
-							total += (w->content_type == 0x260a);
+						size_t total = count_children(*z, 0x260a);
 						for (vector<PTFFormat::block_t>::iterator w = z->child.begin();
 								w != z->child.end(); ++w) {
 							if (w->content_type != 0x260a)
@@ -3554,13 +3595,7 @@ PTFFormat::parseplugins(void) {
 								au.slot = rslot;
 								au.lane = planes;
 								au.pan = side;
-								if (planes == 0)
-									au.kind = LANE_PAN;
-								else if (total == 14)
-									au.kind = (planes == 1) ? LANE_PAN_REAR
-										: (planes == 2) ? LANE_PAN_FRONT_REAR
-										: (planes == 8) ? LANE_PAN_HEIGHT
-										: (planes == 9) ? LANE_PAN_SIZE : LANE_UNKNOWN;
+								au.kind = pan_lane_kind(planes, total);
 								_automation.push_back(au);
 							}
 							planes++;

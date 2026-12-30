@@ -310,61 +310,66 @@ public:
 		std::string path;
 	};
 
-	/* An automation lane of a mixer slot (see route_t for strip and
-	 * slot). lane is its position among the lanes of the slot. Lane 0 of
-	 * slot 0 is the track's volume, with values in dB. Lane 1 is the
-	 * mute of the slot, 0 or 1: with a single point it equals
-	 * route_t::muted in every slot of the sessions seen. The others are
-	 * told apart by where they sit, not by their number:
-	 * - before the slot's panners, a lane some sessions lack; it holds
-	 *   -144 dB in every session seen, so it may be the LFE level.
-	 * - the first one after the panners holds 0 in every session seen;
-	 *   its meaning is not known.
-	 * - a second one after the panners is on the strips assigned to an
-	 *   Atmos object and on no other. It holds 1 in every session seen;
-	 *   it may be the object/bus switch.
-	 * kind says which one a lane is. Each point is a position in samples
-	 * at the target rate and a value: in dB (the stored integer divided
-	 * by 10) for the level and the lane before the panners, as stored
-	 * for the rest.
-	 * A lane with a single point at 0 holds a fixed value. pan is 0 for
-	 * those lanes; 1 (left, or the only one of a mono strip) or 2 (right)
-	 * marks a lane of the slot's panner instead (one panner per side),
-	 * and lane is then its position among the panner's lanes. A panner
-	 * holds no lanes, 1, 2 or 14 in the sessions seen. Lane 0 is the
-	 * left/right position, from -100 (left) to 100 (right). In a panner
-	 * of 14 lanes, lane 1 is the rear left/right position (equal to
-	 * lane 0 unless front and rear are unlinked), lane 2 the front/rear
-	 * position, from 100 (front) through 0 (side) to -100 (rear), lane 8
-	 * the height, 0 to 100, which matches the ADM files of an Atmos
-	 * session, and lane 9 the size. Lane 2 was checked by measuring which
-	 * speakers of a 7.1 render each object of a session plays from.
-	 * Lanes 3 to 7 hold 100, lane 10 holds 1 and lanes 11 to 13 hold 0
-	 * in every session seen, so what they are is not known (divergences
-	 * and centre % are among them).
-	 * In a panner of 2 lanes both hold the same value in every session
-	 * seen. The layout comes from the format
-	 * notes of the pt_api project, and every lane of the sessions seen
-	 * matches it. Pan lanes after the first are not in those notes. */
+	/* A point of an automation lane: a position in samples at the target
+	 * rate and a value (see automation_t for its unit). */
 	struct autopoint_t {
 		int64_t pos;
 		float   value;
 		autopoint_t () : pos (0), value (0) {}
 	};
 
+	/* What an automation lane holds. The lanes of a slot after the mute
+	 * are told apart by their place around the slot's panners, because
+	 * some sessions lack LANE_BEFORE_PAN and the numbers shift. */
 	enum lane_kind {
+		/* Lanes 3 to 7 (100 in every session seen), 10 (1) and 11 to
+		 * 13 (0) of a panner of 14: divergences and centre % are among
+		 * them. */
 		LANE_UNKNOWN,
+		/* The track's volume in slot 0, the send level in the others,
+		 * in dB. */
 		LANE_LEVEL,
+		/* The mute of the slot, 0 or 1: with a single point it equals
+		 * route_t::muted in every slot of the sessions seen. */
 		LANE_MUTE,
+		/* The lane between the mute and the panners, in dB: -144 in
+		 * every session seen, so it may be the LFE level. */
 		LANE_BEFORE_PAN,
+		/* The first lane after the panners: 0 in every session seen,
+		 * meaning not known. */
+		LANE_AFTER_PAN,
+		/* The second lane after the panners, on the strips assigned to
+		 * an Atmos object and on no other: 1 in every session seen, so
+		 * it may be the object/bus switch. */
 		LANE_OBJECT,
+		/* Left/right position, -100 (left) to 100 (right). */
 		LANE_PAN,
+		/* Rear left/right position: equal to LANE_PAN unless front and
+		 * rear are unlinked. */
 		LANE_PAN_REAR,
+		/* Front/rear position, 100 (front) through 0 (side) to -100
+		 * (rear). Checked by measuring which speakers of a 7.1 render
+		 * each object of a session plays from. */
 		LANE_PAN_FRONT_REAR,
+		/* Height, 0 to 100: matches the ADM files of an Atmos session. */
 		LANE_PAN_HEIGHT,
+		/* Size of the object. */
 		LANE_PAN_SIZE
 	};
 
+	/* An automation lane of a mixer slot (see route_t for strip and
+	 * slot); kind says what it holds. pan is 0 for the slot's own lanes,
+	 * with lane as the position among them; 1 (left, or the only one of
+	 * a mono strip) or 2 (right) for a lane of one of the slot's panners
+	 * (one per side), with lane as the position in that panner. A panner
+	 * holds no lanes, 1, 2 or 14 in the sessions seen. A lane with a
+	 * single point at 0 holds a fixed value.
+	 *
+	 * Values are the stored integers, except in LANE_LEVEL and
+	 * LANE_BEFORE_PAN, stored in tenths of dB and given in dB. The layout
+	 * comes from the format notes of the pt_api project, and every lane
+	 * of the sessions seen matches it. Pan lanes after the first are not
+	 * in those notes. */
 	struct automation_t {
 		std::string strip;
 		uint16_t    strip_index;
