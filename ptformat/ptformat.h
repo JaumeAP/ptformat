@@ -441,7 +441,11 @@ public:
 		video_t () : fps (0), frames (0), width (0), height (0), created (0) {}
 	};
 
-	/* entry is where the placement is stored in the decrypted session
+	/* reg.startpos and fade_t::start are in samples at the target rate
+	 * also for a track in ticks: they follow tempos(). No session seen
+	 * has audio placed in ticks, so this is not checked in Pro Tools.
+	 *
+	 * entry is where the placement is stored in the decrypted session
 	 * (the offset of its 0x104f block), for set_muted(); 0 when unknown. */
 	struct track_t {
 		std::string name;
@@ -530,6 +534,10 @@ public:
 	 * cannot be moved without doubt. strips() is updated. Changes nothing
 	 * on disk until save(). Not checked in Pro Tools. */
 	bool set_input(const std::string& id, const std::string& input);
+
+	/* set_position(), split_region() and add_fade() also return false
+	 * when an entry of the placement's playlist is placed in ticks or is
+	 * shorter than 47 bytes, a layout they were not tried on. */
 
 	/* Move one placement of tracks() to pos, in samples at the target
 	 * rate, from 00:00:00:00: the 8-byte position of its 0x104f entry
@@ -878,6 +886,8 @@ private:
 		int64_t from, to;
 	};
 	bool is_fade_entry(const block_t& entry, const block_t& parent) const;
+	int64_t ticks_to_samples(uint64_t ticks) const;
+	int64_t entry_position(const block_t& entry) const;
 	bool playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_slot>& slots, size_t& self);
 	bool reparse(void);
 	std::string region_part(const block_t& def, const block_t& info, const std::string& name,
