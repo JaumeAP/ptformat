@@ -4074,7 +4074,7 @@ PTFFormat::parserest(void) {
 
 					r.name = regionname;
 					r.index = rindex;
-					_syncs.push_back(parse_region_info(j, *d, r));
+					uint64_t sync = parse_region_info(j, *d, r);
 
 					/* The first child of a PT10+ region ends with: a 0x2a
 					 * marker and the 8-byte id of the track the region was
@@ -4122,6 +4122,7 @@ PTFFormat::parserest(void) {
 					}
 
 					_regions.push_back(r);
+					_syncs.push_back(sync);
 					rindex++;
 				}
 			}
