@@ -281,7 +281,8 @@ typedef multimap<pair<uint16_t, int64_t>, size_t> edges;
 
 /* The regions of a channel with their edge at a fade's edge. In ticks each
  * is rounded to samples on its own, so when none is there, those in ticks
- * a sample to the side given (-1 before, 1 after), or else to the other. */
+ * a sample to the side given (-1 before, 1 after), or else to the other;
+ * only those right there when it is 0. */
 static vector<size_t>
 at_edge(const edges& known, const vector<span>& spans, uint16_t channel, int64_t at, int side)
 {
@@ -304,7 +305,7 @@ at_edge(const edges& known, const vector<span>& spans, uint16_t channel, int64_t
  * the track, as Pro Tools fades all channels together. Across a crossfade
  * each region plays on from its file past its own edge. */
 static vector<span>
-match_fades(const vector<PTFFormat::track_t>& placed, const vector<PTFFormat::fade_t>& fades,
+make_spans(const vector<PTFFormat::track_t>& placed, const vector<PTFFormat::fade_t>& fades,
 	const string& track, const vector<uint16_t>& chans)
 {
 	vector<span> spans(placed.size());
@@ -330,25 +331,29 @@ match_fades(const vector<PTFFormat::track_t>& placed, const vector<PTFFormat::fa
 		for (size_t c = 0; c < chans.size(); c++) {
 			/* The ramp goes where the region's edge is. A region of
 			 * one sample can start just before the one that fades
-			 * in: for starts, look after the fade's edge first. */
-			vector<size_t> hit;
-			if (cross || fd->type == 3)
-				hit = at_edge(starts, spans, chans[c], fd->start + lead, 1);
-			for (size_t i = 0; i < hit.size(); i++) {
-				span& sp = spans[hit[i]];
+			 * in: for starts, look after the fade's edge first. The
+			 * two regions of a crossfade share one cut. */
+			vector<size_t> before, after;
+			if (cross || fd->type == 2)
+				before = at_edge(ends, spans, chans[c], fd->start + trail, -1);
+			if (cross && !before.empty()) {
+				const PTFFormat::region_t& r = spans[before[0]].t.reg;
+				after = at_edge(starts, spans, chans[c], r.startpos + r.length, 0);
+			} else if (cross || fd->type == 3) {
+				after = at_edge(starts, spans, chans[c], fd->start + lead, 1);
+			}
+			for (size_t i = 0; i < before.size(); i++) {
+				span& sp = spans[before[i]];
+				ramp.start = sp.t.reg.startpos + sp.t.reg.length - trail;
+				sp.out = ramp;
+				sp.to = max(sp.to, ramp.start + ramp.length);
+			}
+			for (size_t i = 0; i < after.size(); i++) {
+				span& sp = spans[after[i]];
 				ramp.start = sp.t.reg.startpos - lead;
 				sp.in = ramp;
 				sp.cross = cross;
 				sp.from = min(sp.from, ramp.start);
-			}
-			hit.clear();
-			if (cross || fd->type == 2)
-				hit = at_edge(ends, spans, chans[c], fd->start + trail, -1);
-			for (size_t i = 0; i < hit.size(); i++) {
-				span& sp = spans[hit[i]];
-				ramp.start = sp.t.reg.startpos + sp.t.reg.length - trail;
-				sp.out = ramp;
-				sp.to = max(sp.to, ramp.start + ramp.length);
 			}
 		}
 	}
@@ -549,7 +554,7 @@ int main (int argc, char **argv) {
 		return 2;
 	}
 
-	vector<span> spans = match_fades(placed, ptf.fades(), track, chans);
+	vector<span> spans = make_spans(placed, ptf.fades(), track, chans);
 	/* Regions can overlap on a track, and Pro Tools then plays the one
 	 * on top. Which one that is has not been found in the session, so
 	 * the one that starts later is taken to be on top, as when a take

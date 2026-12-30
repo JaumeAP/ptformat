@@ -49,9 +49,14 @@ def region(number, offset, length, sync=0, first=1):
                  struct.pack("<IH", 0, 0), bytes(16), uid, bytes(8))
 
 
-def fade(kind, length):
-    return block(0x262F, bytes(5), bytes([0x22 if kind == 2 else 0x20, 0, 0]),
-                 struct.pack("<H", length) * (2 if kind == 2 else 1), bytes([kind, 2]), bytes(13))
+def fade(kind, length, split=0):
+    """1 is a crossfade, with split samples before the cut; 2 a fade-out and
+    3 a fade-in."""
+    if kind == 2:
+        split = length
+    return block(0x262F, bytes(5), bytes([0x22 if split else 0x20, 0, 0]),
+                 struct.pack("<HH", split, length) if split else struct.pack("<H", length),
+                 bytes([kind, 2]), bytes(13))
 
 
 def entry(index, position, is_fade=False):

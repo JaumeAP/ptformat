@@ -11,14 +11,16 @@ fail() { echo "$1"; echo "[FAIL]"; exit 1; }
 python3 - "$DIR" <<'EOF' || fail "cannot write the sessions"
 import sys
 
-from ptx import entry, region, write_audio
+from ptx import TICKS, entry, region, write_audio
 
 # The name of the save, the sync point and the id of the first region.
 for save, sync, first in (("old", 0, 1), ("kept", 20, 1), ("renewed", 20, 101)):
     for rate in (48000, 44100):
         write_audio("%s/%s%d.ptx" % (sys.argv[1], save, rate), rate,
                     [region(0, 0, 100, 0, first), region(1, 700, 60, sync, first)], [],
-                    [("Sync", [entry(0, 0), entry(1, 2000 + sync)])])
+                    [("Sync", [entry(0, 0), entry(1, 2000 + sync)]),
+                     # At 125 bpm 20 samples at 44.1 kHz are 907 ticks.
+                     ("Ticks", [entry(1, TICKS + 2000000 + sync * 2000000 // rate)])])
 EOF
 ../../ptdiff "$DIR/old48000.ptx" "$DIR/old48000.ptx" > /dev/null || fail "a session differs from itself"
 # check SAVE RATE SYNC

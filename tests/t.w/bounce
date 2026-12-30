@@ -27,8 +27,8 @@ def ticks(sample):
 
 
 regions = [region(0, 0, 100), region(1, 100, 50), region(2, 300, 101), region(3, 401, 50),
-           region(4, 500, 1), region(5, 501, 50), region(6, 501, 50, 1)]
-IN, OUT = 0, 1  # the fades below
+           region(4, 500, 1), region(5, 501, 50), region(6, 501, 50, 1), region(7, 600, 2, 1)]
+IN, OUT, CROSS = 0, 1, 2  # the fades below
 tracks = [
     # Regions 0 and 1 touch, and so do 2 and 3, an hour of ticks later.
     ("Joined", [entry(0, TICKS + LATE), entry(1, TICKS + LATE + ticks(100)),
@@ -41,6 +41,10 @@ tracks = [
     # The same with a sync point: the region that fades in starts at sample 3,
     # and the fade reads at 2, between it and the region of one sample at 1.
     ("Synced", [entry(4, TICKS + 62), entry(IN, TICKS + 104, True), entry(6, TICKS + 146)]),
+    # A crossfade read at sample 101, between the cut at 100, which is its
+    # own, and the one at 102.
+    ("Crossed", [entry(0, TICKS), entry(CROSS, TICKS + 4188, True), entry(7, TICKS + 4229),
+                 entry(5, TICKS + 4270)]),
     # A region that ends a sample late, one of one sample and a third one,
     # which starts at the end of the second or a sample after it.
     ("Between", [entry(2, TICKS + EARLY), entry(OUT, TICKS + EARLY + ticks(101), True),
@@ -54,14 +58,14 @@ tracks = [
                 entry(1, TICKS + LATE + ticks(100))],
      [entry(0, TICKS + LATE), entry(OUT, TICKS + LATE + ticks(100), True)]),
 ]
-write_audio(folder + "/session.ptx", 48000, regions, [fade(3, 10), fade(2, 10)], tracks)
+write_audio(folder + "/session.ptx", 48000, regions, [fade(3, 10), fade(2, 10), fade(1, 2, 1)], tracks)
 data = struct.pack("<1000f", *[i + 1 for i in range(1000)])
 form = struct.pack("<HHIIHH", 3, 1, 48000, 192000, 4, 32)
 with open(folder + "/ramp.wav", "wb") as f:
     f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<I", 16) + form)
     f.write(b"data" + struct.pack("<I", len(data)) + data)
 EOF
-for track in "Joined" "Fade out" "One sample" "Synced" "Between" "Between late" "Samples" "Stereo"; do
+for track in "Joined" "Fade out" "One sample" "Synced" "Crossed" "Between" "Between late" "Samples" "Stereo"; do
 	../../ptbounce "$DIR/session.ptx" "$track" "$DIR/$track.wav" "$DIR" > /dev/null 2> "$DIR/$track.said" || fail "$track: not bounced"
 done
 for track in "Joined" "Between" "Between late"; do
@@ -97,6 +101,8 @@ check("Fade out", ramp(0, 90) + [v * g for v, g in zip(ramp(90, 10), reversed(up
 fading = [v * g for v, g in zip(ramp(501, 10), up)] + ramp(511, 40)
 check("One sample", ramp(500, 1) + fading)
 check("Synced", ramp(500, 2) + fading)
+# Half way in each of the two samples of the crossfade.
+check("Crossed", ramp(0, 99) + [100 * 0.75 + 600 * 0.25, 101 * 0.25 + 601 * 0.75, 602] + ramp(501, 50))
 faded = ramp(300, 90) + [v * g for v, g in zip(ramp(390, 10), reversed(up))]
 check("Between", faded + ramp(500, 1) + ramp(501, 50))
 check("Between late", faded + ramp(500, 2) + ramp(501, 50))

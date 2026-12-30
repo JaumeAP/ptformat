@@ -1057,7 +1057,7 @@ PTFFormat::in_file(uint64_t pos, uint32_t n) const {
 /* Ticks from the start of the timeline to samples at the target rate,
  * following the tempo map; 120 bpm, Pro Tools' default, without one. */
 int64_t
-PTFFormat::ticks_to_samples(uint64_t ticks) const {
+PTFFormat::ticks_to_samples(uint64_t ticks, double less) const {
 	double samples = 0, bpm = 120;
 	uint64_t at = 0;
 	if (!_tempos.empty())
@@ -1072,6 +1072,7 @@ PTFFormat::ticks_to_samples(uint64_t ticks) const {
 		bpm = _tempos[i].bpm;
 	}
 	samples += (ticks - at) * 60.0 * _targetrate / (TICKS_PER_QUARTER * bpm);
+	samples = std::max(0.0, samples - less);
 	/* A damaged tempo map can hold a tempo close to 0. */
 	return samples < (double)ZERO_TICKS ? (int64_t)(samples + 0.5) : (int64_t)ZERO_TICKS;
 }
@@ -1099,12 +1100,12 @@ PTFFormat::stored_length(uint64_t stored) const {
 }
 
 /* Where a region starts, in samples at the target rate, from the position
- * stored for it: that of its sync point when it has one. In samples the
- * point is taken off before scaling, which rounds only once. */
+ * stored for it: that of its sync point when it has one. The point is
+ * taken off before rounding, so that it is done only once. */
 int64_t
 PTFFormat::region_start(uint64_t stored, const region_t& r) const {
 	if (in_ticks(stored))
-		return std::max((int64_t)0, stored_position(stored) - r.syncoffset);
+		return ticks_to_samples(stored - ZERO_TICKS, r.syncstored * _ratefactor);
 	return stored > r.syncstored ? stored_position(stored - r.syncstored) : 0;
 }
 
@@ -1174,7 +1175,7 @@ PTFFormat::playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_sl
 		 * the values of a damaged file that do not convert safely. */
 		if (in_ticks(stored))
 			return false;
-		int64_t at = (int64_t)(stored * _ratefactor);
+		int64_t at = stored_position(stored);
 		int64_t length = 0;
 		if (sl.fade) {
 			fade_t fd;
@@ -4026,7 +4027,7 @@ PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
 	}
 	wav_t f (findex);
 	f.posabsolute = t.start * _ratefactor;
-	f.length = t.length * _ratefactor;
+	f.length = stored_length(t.length);
 
 	wav_t found;
 	if (find_wav(findex, found)) {
@@ -4235,7 +4236,7 @@ PTFFormat::parserest(void) {
 									uint64_t pos, plen;
 									if (parse_placement(e->offset + 9, e->offset + e->block_size, pos, plen)
 											&& pos < ZERO_TICKS && plen < ZERO_TICKS) {
-										ti.reg.startpos = (int64_t)(pos * _ratefactor);
+										ti.reg.startpos = stored_position(pos);
 										if (plen)
 											ti.reg.length = stored_length(plen);
 									}

@@ -112,7 +112,8 @@ public:
 		 * and older versions use it, so there it is not applied. */
 		bool        synced;
 		int64_t     syncoffset;
-		/* syncoffset as stored: at the rate of the session. */
+		/* syncoffset as stored, at the rate of the session: for the
+		 * parser, others want syncoffset. */
 		uint64_t    syncstored;
 		wav_t       wave;
 		/* Channel of wave this region plays; read from PT10 on, 0 before. */
@@ -929,7 +930,7 @@ private:
 	};
 	bool is_fade_entry(const block_t& entry, const block_t& parent) const;
 	bool in_file(uint64_t pos, uint32_t n) const;
-	int64_t ticks_to_samples(uint64_t ticks) const;
+	int64_t ticks_to_samples(uint64_t ticks, double less = 0) const;
 	int64_t stored_position(uint64_t stored) const;
 	int64_t stored_length(uint64_t stored) const;
 	int64_t region_start(uint64_t stored, const region_t& r) const;
