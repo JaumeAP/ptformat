@@ -30,8 +30,8 @@
  * added with the same name and file are taken as the same region:
  * trimmed if its offset or length changed, unchanged otherwise. Reports
  * regions added,
- * removed, renamed and trimmed (offset, length or file changed), and
- * audio track placements added, removed and moved. Positions are in
+ * removed, renamed and trimmed (offset, length or file changed), sync
+ * points changed, and audio track placements added, removed and moved. Positions are in
  * samples and in h:mm:ss.sss from the start of the timeline.
  *
  * Exit status: 0 no differences, 1 differences, 2 usage or read error.
@@ -94,6 +94,26 @@ print_region(const char *tag, const PTFFormat::region_t& r)
 		tag, r.name.c_str(), r.wave.filename.c_str(), r.sampleoffset, r.length);
 }
 
+/* Report a sync point added, removed or moved; false when it is the same. */
+static bool
+sync_changed(const PTFFormat::region_t& a, const PTFFormat::region_t& b)
+{
+	if (a.synced == b.synced && a.syncoffset == b.syncoffset)
+		return false;
+	printf("  sync point of `%s`:", b.name.c_str());
+	const PTFFormat::region_t *side[2] = { &a, &b };
+	for (int k = 0; k < 2; k++) {
+		if (k)
+			printf(" ->");
+		if (side[k]->synced)
+			printf(" %" PRId64, side[k]->syncoffset);
+		else
+			printf(" none");
+	}
+	printf("\n");
+	return true;
+}
+
 int main (int argc, char **argv) {
 	if (argc != 3) {
 		fprintf(stderr, "Usage: %s old.pt{s,5,f,x} new.pt{s,5,f,x}\n", argv[0]);
@@ -110,7 +130,7 @@ int main (int argc, char **argv) {
 
 	/* Regions only in one save, and regions kept with the same id. */
 	vector<PTFFormat::region_t> removed, added;
-	int nren = 0, ntrim = 0, nreid = 0;
+	int nren = 0, ntrim = 0, nreid = 0, nsync = 0;
 
 	printf("Regions:\n");
 	for (region_map::const_iterator r = ra.begin(); r != ra.end(); ++r) {
@@ -130,6 +150,7 @@ int main (int argc, char **argv) {
 			print_region("       to", o->second);
 			ntrim++;
 		}
+		nsync += sync_changed(r->second, o->second);
 	}
 	for (region_map::const_iterator r = rb.begin(); r != rb.end(); ++r) {
 		if (ra.find(r->first) == ra.end())
@@ -149,13 +170,16 @@ int main (int argc, char **argv) {
 		}
 		/* Some saves give every region a new id; unchanged ones are not
 		 * a difference. */
-		if (o->sampleoffset != r->sampleoffset || o->length != r->length) {
+		bool trimmed = (o->sampleoffset != r->sampleoffset || o->length != r->length);
+		if (trimmed) {
 			print_region("  trimmed", *r);
 			print_region("       to", *o);
 			ntrim++;
-		} else {
-			nreid++;
 		}
+		if (sync_changed(*r, *o))
+			nsync++;
+		else if (!trimmed)
+			nreid++;
 		added.erase(o);
 		r = removed.erase(r);
 	}
@@ -225,9 +249,11 @@ int main (int argc, char **argv) {
 	}
 
 	printf("\nRegions: %d added, %d removed, %d renamed, %d trimmed\n", nadd, nrem, nren, ntrim);
+	if (nsync)
+		printf("Sync points: %d changed\n", nsync);
 	if (nreid)
 		printf("(%d unchanged regions got a new id, not counted)\n", nreid);
 	printf("Track placements: %d added, %d removed, %d moved\n", padd, prem, pmov);
 
-	return (nadd || nrem || nren || ntrim || padd || prem || pmov) ? 1 : 0;
+	return (nadd || nrem || nren || ntrim || nsync || padd || prem || pmov) ? 1 : 0;
 }

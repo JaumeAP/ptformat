@@ -364,20 +364,21 @@ public:
 		LANE_PAN_HEIGHT,
 		/* Size of the object. */
 		LANE_PAN_SIZE,
-		/* The last four of a panner of 14. Their order is the one of the
-		 * pan control types in the class names of the module of Pro
-		 * Tools that drives the renderer (DOLBYRMU, 2026.11), which
-		 * number the position, the height and the size as these lanes
-		 * do. Every session seen holds the defaults, so the meaning of
-		 * other values is not known.
-		 * Whether elevation is on: 1. */
+
+		/* The last four lanes of a panner of 14. Their names and order
+		 * come from the class names of the module of Pro Tools that
+		 * drives the renderer (DOLBYRMU, 2026.11), which number the
+		 * position, the height and the size as these lanes do. Every
+		 * session seen holds the same value in each, given below, so
+		 * what others mean is not checked. */
+
+		/* Whether elevation is on: 1. */
 		LANE_PAN_ELEVATION,
-		/* The shape elevation follows (off, ceiling, sphere or wedge): 0. */
+		/* The shape elevation follows: 0. */
 		LANE_PAN_ELEVATION_MODE,
-		/* The speaker zones the object keeps out of, a mask: 0. */
+		/* The speaker zones the object keeps out of: 0. */
 		LANE_PAN_ZONES,
-		/* Whether the object snaps to a speaker or pans continuously: 0,
-		 * continuous. */
+		/* Whether the object snaps to a speaker: 0. */
 		LANE_PAN_SNAP
 	};
 
@@ -472,6 +473,10 @@ public:
 	 * of zamaudio/ptformat). In miditracks() it is a tick count, scaled
 	 * by the target rate over the session's.
 	 *
+	 * ticks tells, in tracks(), whether the position is stored in ticks:
+	 * it is then rounded to a sample, so two regions that touch can read
+	 * one sample apart or overlapping by one.
+	 *
 	 * entry is where the placement is stored in the decrypted session
 	 * (the offset of its 0x104f block), for set_muted(); 0 when unknown. */
 	struct track_t {
@@ -479,6 +484,7 @@ public:
 		uint16_t    index;
 		uint8_t     playlist;
 		region_t    reg;
+		bool        ticks;
 		uint32_t    entry;
 
 		bool operator <(const track_t& other) const {
@@ -488,7 +494,7 @@ public:
 		bool operator ==(const track_t& other) const {
 			return (this->index == other.index);
 		}
-		track_t (uint16_t idx = 0) : index (idx), playlist (0), entry (0) {}
+		track_t (uint16_t idx = 0) : index (idx), playlist (0), ticks (false), entry (0) {}
 	};
 
 	/* Mute or unmute one placement of tracks() in the loaded session:
@@ -565,7 +571,7 @@ public:
 	/* set_position(), split_region() and add_fade() also return false
 	 * when an entry of the placement's playlist is placed in ticks, plays
 	 * a region with a sync point or is shorter than 47 bytes, layouts they
-	 * were not tried on. */
+	 * were not tried on, or plays a region of length 0. */
 
 	/* Move one placement of tracks() to pos, in samples at the target
 	 * rate, from 00:00:00:00: the 8-byte position of its 0x104f entry
@@ -923,7 +929,7 @@ private:
 	bool in_file(uint64_t pos, uint32_t n) const;
 	int64_t ticks_to_samples(uint64_t ticks) const;
 	int64_t stored_position(uint64_t stored) const;
-	int64_t entry_position(const block_t& entry) const;
+	uint64_t entry_stored(const block_t& entry) const;
 	bool playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_slot>& slots, size_t& self);
 	bool reparse(void);
 	std::string region_part(const block_t& def, const block_t& info, const std::string& name,

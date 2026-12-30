@@ -1085,12 +1085,12 @@ PTFFormat::stored_position(uint64_t stored) const {
 	return (int64_t)(stored * _ratefactor);
 }
 
-/* The position a 0x104f entry of 17 bytes or more holds, in samples at
- * the target rate. The position takes the low 5 bytes of 8: the MIDI entries
- * in ticks set the top one to 0x40. */
-int64_t
-PTFFormat::entry_position(const block_t& entry) const {
-	return stored_position(u_endian_read5(&_ptfunxored[entry.offset + (is_bigendian ? 12 : 9)], is_bigendian));
+/* The position a 0x104f entry of 17 bytes or more holds, as stored (see
+ * stored_position()). It takes the low 5 bytes of 8: the MIDI entries in
+ * ticks set the top one to 0x40. */
+uint64_t
+PTFFormat::entry_stored(const block_t& entry) const {
+	return u_endian_read5(&_ptfunxored[entry.offset + (is_bigendian ? 12 : 9)], is_bigendian);
 }
 
 /* Whether a playlist entry (0x104f, or 0x100e in Pro Tools 5 and 6) is a
@@ -1165,8 +1165,11 @@ PTFFormat::playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_sl
 		} else {
 			region_t r;
 			/* The position is that of the sync point of a region that has
-			 * one: a layout to refuse until the edits are tried on it. */
+			 * one: a layout to refuse until the edits are tried on it. A
+			 * length of 0 is one a damaged file does not hold whole. */
 			if (!find_region(u_endian_read4(&_ptfunxored[sl.entry + 4], false), r) || r.synced)
+				return false;
+			if (r.length <= 0)
 				return false;
 			length = r.length;
 			sl.from = at;
@@ -4258,7 +4261,7 @@ PTFFormat::parserest(void) {
 									/* The stored position is where a fade-in
 									 * starts, where a fade-out ends and the
 									 * cut of a crossfade. */
-									fd.start = entry_position(*e);
+									fd.start = stored_position(entry_stored(*e));
 									if (fd.type == 2)
 										fd.start -= fd.length;
 									else if (fd.type == 1)
@@ -4282,10 +4285,12 @@ PTFFormat::parserest(void) {
 										verbose_printf("dropped region %d\n", rawindex);
 										continue;
 									}
+									uint64_t stored = entry_stored(*e);
+									ti.ticks = (stored >= ZERO_TICKS);
 									/* A region with a sync point is placed by
 									 * it. */
 									ti.reg.startpos = std::max((int64_t)0,
-										entry_position(*e) - ti.reg.syncoffset);
+										stored_position(stored) - ti.reg.syncoffset);
 									/* The entry's first byte is the mute of
 									 * this placement (per the pt_api format
 									 * notes, section 4.2). */

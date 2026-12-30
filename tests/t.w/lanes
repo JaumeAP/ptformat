@@ -3,28 +3,20 @@
 # Automation lanes: no session in bins has an Atmos object or a lane with
 # several points, so write a small one with the block layout of the
 # sessions seen, at two rates, and check how ptftool names, scales and
-# times each lane. Like the sessions of the projects that write their own,
-# it gives its version only in a 0x0003 block, as the year of the release.
+# times each lane.
 echo "PT12 automation lanes in samples and in ticks"
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
+export PYTHONPATH=.. PYTHONDONTWRITEBYTECODE=1
 fail() { echo "$1"; echo "[FAIL]"; exit 1; }
 for rate in 48000 96000; do
 	python3 - "$DIR/$rate.ptx" $rate <<'EOF' || fail "cannot write the session"
 import struct
 import sys
 
-TICKS = 10**12  # what a position in ticks is stored over
+from ptx import TICKS, block, string, tempo, track_id, write
+
 RATE = int(sys.argv[2])
-
-
-def block(content, *payload):
-    data = struct.pack("<H", content) + b"".join(payload)
-    return struct.pack("<BHI", 0x5A, 1, len(data)) + data
-
-
-def string(s):
-    return struct.pack("<I", len(s)) + s.encode()
 
 
 def points(content, code, step, base, values):
@@ -51,19 +43,6 @@ def param(name, number, base, step, *values):
     """A plugin parameter: its curve, name, number, flags and id."""
     tail = string(name) + struct.pack("<I", number) + bytes(8) + string(name.lower())
     return block(0x260F, points(0x260B, "i", step, base, values), tail)
-
-
-def tempo(position, bpm):
-    event = bytearray(56)
-    event[0:5] = b"Const"
-    event[11:14] = b"TMS"
-    struct.pack_into("<Q", event, 30, TICKS + position)
-    struct.pack_into("<d", event, 40, bpm)
-    return bytes(event)
-
-
-def track_id(n):
-    return struct.pack("<I", 0x2A) + bytes([n] * 8)
 
 
 def strip(name, n, *slots):
@@ -95,24 +74,18 @@ strips = [
           block(0x2627, block(0x2616, bytes(4),
                               param("Gain", 1, 1, 1920000, 0, 2**30, -2**30),
                               param("Mix", 2, 0, RATE, 2**30, 0)))),
-    # Last, so that the file ends with the lane.
+    # Last, so that the file ends with the lane: only a build with
+    # -fsanitize=address shows a read past it.
     strip(names[4], 5, [no_points]),
 ]
 tracks = [block(0x251A, bytes(2), string(s), track_id(i + 1), bytes(4)) for i, s in enumerate(names)]
-body = b"".join([
-    block(0x87F2, bytes(2)),
-    block(0x0003, bytes(1), string("Pro Tools"), struct.pack("<II", 3, 26), bytes(80)),
-    block(0x1028, bytes([0, 24]), struct.pack("<I", RATE), bytes(8)),
-    # 120 bpm, then 60 from the third quarter note on; stored backwards.
-    block(0x2028, b"Tempo", tempo(1920000, 60), tempo(0, 120), bytes(8)),
+# 120 bpm, then 60 from the third quarter note on; stored backwards.
+write(
+    sys.argv[1], RATE, [tempo(1920000, 60), tempo(0, 120)],
     block(0x262A, bytes(4)),  # an empty region list
     block(0x2519, *tracks),
     block(0x2624, *strips),
-])
-# The last header byte is the key: 0 leaves the rest as it is.
-header = b"\x03" + b"0010111100101011" + bytes([0, 5, 0])
-with open(sys.argv[1], "wb") as f:
-    f.write(header + body)
+)
 EOF
 	../../ptftool -v "$DIR/$rate.ptx" > "$DIR/out" || fail "session not read"
 	grep -q "^ProTools 12 Session: Samplerate = ${rate}Hz\$" "$DIR/out" || fail "wrong version or rate"

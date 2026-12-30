@@ -1,0 +1,126 @@
+#!/bin/sh
+
+# Write a session with tracks in ticks and one in samples, and an audio
+# file whose sample i holds i + 1, so that each sample ptbounce writes
+# tells where it comes from. Then change the sync point of a region and
+# check that ptdiff says so.
+echo "PT12 bounce of tracks in ticks, with fades, and diff of a sync point"
+DIR=$(mktemp -d)
+trap 'rm -rf "$DIR"' EXIT
+export PYTHONPATH=.. PYTHONDONTWRITEBYTECODE=1
+fail() { echo "$1"; echo "[FAIL]"; exit 1; }
+for sync in 0 20; do
+	python3 - "$DIR" $sync <<'EOF' || fail "cannot write the session"
+import struct
+import sys
+
+from ptx import TICKS, block, string, tempo, write
+
+folder, sync = sys.argv[1], int(sys.argv[2])
+# At 125 bpm a sample at 48 kHz is 41.67 ticks, so a position in ticks is
+# rounded. From these ticks, sample 2.496 and sample 0.504, a region ends
+# on the other side of the half: the next one starts a sample late or early.
+LATE, EARLY = 104, 21
+HOUR = 125000 * 48  # a whole number of samples: 144000
+
+
+def ticks(sample):
+    return round(sample * 125 / 3)
+
+
+def region(number, offset, length, sync=0):
+    data = struct.pack("<BBBBBHBH", 0, 0x20, 0x20 | (1 if sync else 0), 0, 0, offset, sync, length)
+    if not sync:
+        data = struct.pack("<BBBBBHH", 0, 0x20, 0x20, 0, 0, offset, length)
+    name = string("region %d" % number)
+    uid = bytes([0xFF]) + bytes([number + 1] * 16)
+    return block(0x2629, block(0x2628, name, data), struct.pack("<IH", 0, 0), bytes(16), uid, bytes(8))
+
+
+def entry(index, position, fade=False):
+    placed = block(0x104F, bytes(2), struct.pack("<IBQ", index, 0, position), bytes(20))
+    return block(0x1050, placed, bytes([1 if fade else 0, 1, 1]))
+
+
+def fade(kind, length):
+    return block(0x262F, bytes(5), bytes([0x22 if kind == 2 else 0x20, 0, 0]),
+                 struct.pack("<H", length) * (2 if kind == 2 else 1), bytes([kind, 2]), bytes(13))
+
+
+regions = [region(0, 0, 100), region(1, 100, 50), region(2, 300, 101), region(3, 401, 50),
+           region(4, 500, 1), region(5, 501, 50), region(6, 700, 60, sync)]
+IN, OUT = 0, 1  # the fades below
+tracks = [
+    # Regions 0 and 1 touch, and so do 2 and 3, an hour of ticks later.
+    ("Joined", [entry(0, TICKS + LATE), entry(1, TICKS + LATE + ticks(100)),
+                entry(2, TICKS + HOUR + EARLY), entry(3, TICKS + HOUR + EARLY + ticks(101))]),
+    # A fade-out whose end is rounded a sample past the end of region 0.
+    ("Fade out", [entry(0, TICKS + LATE), entry(OUT, TICKS + LATE + ticks(100), True)]),
+    # A region of one sample before a region that fades in.
+    ("One sample", [entry(4, TICKS + HOUR), entry(IN, TICKS + HOUR + ticks(1), True),
+                    entry(5, TICKS + HOUR + ticks(1))]),
+    # In samples a gap and an overlap of one sample are there on purpose.
+    ("Samples", [entry(0, 0), entry(1, 101), entry(2, 1000), entry(3, 1100)]),
+    ("Sync", [entry(6, 2000 + sync)]),
+]
+write(
+    folder + "/%d.ptx" % sync, 48000, [tempo(0, 125)],
+    block(0x1004, struct.pack("<I", 1),
+          block(0x103A, bytes(9), string("ramp.wav"), b"EVAW", bytes(5))),
+    block(0x262A, struct.pack("<I", len(regions)), *regions),
+    block(0x2630, struct.pack("<I", 2), fade(3, 10), fade(2, 10)),
+    block(0x1015, struct.pack("<I", len(tracks)), *[
+        block(0x1014, string(name), bytes(1), struct.pack("<IH", 1, i))
+        for i, (name, _) in enumerate(tracks)]),
+    block(0x1054, struct.pack("<I", len(tracks)), *[
+        block(0x1052, string(name), struct.pack("<I", len(entries)), *entries)
+        for name, entries in tracks]),
+)
+data = struct.pack("<1000f", *[i + 1 for i in range(1000)])
+form = struct.pack("<HHIIHH", 3, 1, 48000, 192000, 4, 32)
+with open(folder + "/ramp.wav", "wb") as f:
+    f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<I", 16) + form)
+    f.write(b"data" + struct.pack("<I", len(data)) + data)
+EOF
+done
+for track in "Joined" "Fade out" "One sample" "Samples"; do
+	../../ptbounce "$DIR/0.ptx" "$track" "$DIR/$track.wav" "$DIR" > /dev/null 2> "$DIR/$track.said" || fail "$track: not bounced"
+done
+[ -s "$DIR/Joined.said" ] && fail "Joined: $(cat "$DIR/Joined.said")"
+grep -q '^1 region overlaps' "$DIR/Samples.said" || fail "Samples: the overlap is not reported"
+python3 - "$DIR" <<'EOF' || fail "wrong audio"
+import struct
+import sys
+
+
+def check(track, want):
+    with open(sys.argv[1] + "/" + track + ".wav", "rb") as f:
+        data = f.read()
+    at = data.index(b"data", 600) + 8
+    got = struct.unpack("<%df" % ((len(data) - at) // 4), data[at:])
+    for i, (a, b) in enumerate(zip(got, want)):
+        if abs(a - b) > 0.001:
+            sys.exit("%s: sample %d is %g, not %g" % (track, i, a, b))
+    if len(got) != len(want):
+        sys.exit("%s: %d samples, not %d" % (track, len(got), len(want)))
+
+
+def ramp(first, n):
+    return [first + 1 + i for i in range(n)]
+
+
+up = [(i + 0.5) / 10 for i in range(10)]
+# The first region of a pair plays one sample more, or one less, so that it
+# ends where the next one starts. Sample 2 is the start of the track.
+check("Joined", ramp(0, 101) + ramp(100, 50) + [0] * (144001 - 2 - 151) + ramp(300, 100) + ramp(401, 50))
+check("Fade out", ramp(0, 90) + [v * g for v, g in zip(ramp(90, 10), reversed(up))])
+check("One sample", ramp(500, 1) + [v * g for v, g in zip(ramp(501, 10), up)] + ramp(511, 40))
+check("Samples", ramp(0, 100) + [0] + ramp(100, 50) + [0] * 849 + ramp(300, 100) + ramp(401, 50))
+EOF
+../../ptdiff "$DIR/0.ptx" "$DIR/0.ptx" > /dev/null || fail "a session differs from itself"
+../../ptdiff "$DIR/0.ptx" "$DIR/20.ptx" > "$DIR/diff"
+[ $? -eq 1 ] || fail "ptdiff finds no difference"
+grep -q '^  sync point of `region 6`: none -> 20$' "$DIR/diff" || fail "ptdiff does not tell the sync point"
+grep -q '^Track placements: 0 added, 0 removed, 0 moved$' "$DIR/diff" || fail "ptdiff tells of a move"
+echo "[ OK ]"
+echo ""

@@ -4,7 +4,7 @@
 # store the position of the region in a copy as ticks, at two tempos, or
 # give the region a sync point one second in, and check that ptftool gives
 # its start in samples and that ptmove refuses the move that the test
-# "move" makes in the original.
+# "move" makes in the original. It refuses a region of length 0 too.
 echo "PT12 audio region placed in ticks or by a sync point"
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
@@ -39,6 +39,10 @@ tempo = data.index(b"Const")
 while tempo >= 0:
     struct.pack_into("<d", data, tempo + 40, bpm)
     tempo = data.find(b"Const", tempo + 1)
+if base == "empty":
+    # The length of the region takes no bytes, as when it cannot be read.
+    name = b"\x28\x26" + struct.pack("<I", 4) + b"sine"
+    data[data.index(name + bytes([0, 0, 0x30, 0, 0])) + len(name) + 2] = 0
 if sync:
     # The region's three-point data: a length of 3 bytes and nothing else.
     # Add an offset in the file of 1000 and, between both, the sync point.
@@ -68,6 +72,7 @@ EOF
 }
 check ticks120 120 ticks 0 226560
 check ticks60 60 ticks 0 453120
+check empty 120 empty 0 226560
 check sync 120 samples 48000 178560
 check ticks60sync 60 ticks 48000 405120
 echo "[ OK ]"

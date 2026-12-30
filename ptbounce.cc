@@ -72,6 +72,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -250,12 +251,39 @@ struct span {
 	span () : from (0), to (0), cross (false) {}
 };
 
-/* Whether two edges are the same: on a track in ticks each is rounded to
- * samples on its own, so they can be one sample apart. */
+/* The edges of the regions of a track, all channels together. */
+struct edges {
+	set<int64_t> starts;
+	set<int64_t> ends;
+};
+
+/* Whether the edge of a fade, at, is the edge of a region, which is one of
+ * those in known. In ticks each is rounded to samples on its own, so they
+ * can be one sample apart, unless at is just the edge of some region. */
 static bool
-same_edge(int64_t a, int64_t b)
+same_edge(int64_t at, int64_t edge, bool ticks, const set<int64_t>& known)
 {
-	return a - b <= 1 && b - a <= 1;
+	return at == edge || (ticks && !known.count(at) && at - edge <= 1 && edge - at <= 1);
+}
+
+/* Two regions that touch on a track in ticks can read one sample apart or
+ * overlapping by one: end the first where the next one starts. */
+static void
+join_regions(vector<PTFFormat::track_t>& placed)
+{
+	set<pair<uint16_t, int64_t> > starts;	/* channel and position */
+	for (size_t i = 0; i < placed.size(); i++)
+		starts.insert(make_pair(placed[i].index, placed[i].reg.startpos));
+	for (size_t i = 0; i < placed.size(); i++) {
+		PTFFormat::region_t& r = placed[i].reg;
+		int64_t end = r.startpos + r.length;
+		if (!placed[i].ticks || starts.count(make_pair(placed[i].index, end)))
+			continue;
+		if (starts.count(make_pair(placed[i].index, end + 1)))
+			r.length++;
+		else if (r.length > 1 && starts.count(make_pair(placed[i].index, end - 1)))
+			r.length--;
+	}
 }
 
 static bool
@@ -405,6 +433,8 @@ int main (int argc, char **argv) {
 		return 2;
 	}
 
+	join_regions(placed);
+
 	/* The volume: automation of lane 0 of the output, else the fader. */
 	vector<PTFFormat::autopoint_t> volume;
 	for (vector<PTFFormat::automation_t>::const_iterator a = ptf.automation().begin(); a != ptf.automation().end(); ++a) {
@@ -456,6 +486,11 @@ int main (int argc, char **argv) {
 	 * Fades are matched on every channel of the track, as Pro Tools
 	 * fades all channels together. Across a crossfade each region
 	 * plays on from its file past its own edge. */
+	edges known;
+	for (size_t i = 0; i < placed.size(); i++) {
+		known.starts.insert(placed[i].reg.startpos);
+		known.ends.insert(placed[i].reg.startpos + placed[i].reg.length);
+	}
 	vector<span> spans;
 	for (size_t i = 0; i < placed.size(); i++) {
 		span sp;
@@ -472,13 +507,13 @@ int main (int argc, char **argv) {
 			ramp.shape = fd->shape;
 			/* The ramp goes where the region's edge is. */
 			int64_t head = fd->type == 1 ? cut : fs, tail = fd->type == 1 ? cut : fe;
-			if ((fd->type == 3 || fd->type == 1) && same_edge(head, rs)) {
+			if ((fd->type == 3 || fd->type == 1) && same_edge(head, rs, sp.t.ticks, known.starts)) {
 				sp.in = ramp;
 				sp.in.start = fs + rs - head;
 				sp.cross = (fd->type == 1);
 				sp.from = min(sp.from, sp.in.start);
 			}
-			if ((fd->type == 2 || fd->type == 1) && same_edge(tail, re)) {
+			if ((fd->type == 2 || fd->type == 1) && same_edge(tail, re, sp.t.ticks, known.ends)) {
 				sp.out = ramp;
 				sp.out.start = fs + re - tail;
 				sp.to = max(sp.to, sp.out.start + sp.out.length);
