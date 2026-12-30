@@ -4,20 +4,22 @@
 # store the position of the region in a copy as ticks, at two tempos, or
 # give the region a sync point one second in, and check that ptftool gives
 # its start in samples and that ptmove refuses the move that the test
-# "move" makes in the original. It refuses a region of length 0 too.
+# "move" makes in the original. It refuses a region of length 0 too,
+# but one of a sample keeps it when read at half the rate of its session.
 echo "PT12 audio region placed in ticks or by a sync point"
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
 FILE=../../bins/TestMXF.ptx
 fail() { echo "$1"; echo "[FAIL]"; exit 1; }
-# check NAME BPM BASE SYNC START; BASE is ticks, samples, or empty for a
-# position in samples and a region of length 0.
+# check NAME BPM BASE SYNC START [LENGTH]; BASE is ticks or samples, and
+# LENGTH is empty to store a region of length 0.
 check() {
-	python3 - "$FILE" "$DIR/$1.ptx" "$2" "$3" "$4" <<'EOF' || fail "$1: cannot write the session"
+	python3 - "$FILE" "$DIR/$1.ptx" "$2" "$3" "$4" "$6" <<'EOF' || fail "$1: cannot write the session"
 import struct
 import sys
 
-source, target, bpm, base, sync = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], int(sys.argv[5])
+source, target, bpm, base, sync, length = sys.argv[1:]
+bpm, sync = float(bpm), int(sync)
 with open(source, "rb") as f:
     data = bytearray(f.read())
 # Pro Tools 10 on: one key byte per 4096 bytes, from byte 0x14.
@@ -43,7 +45,7 @@ while tempo >= 0:
 # The region's three-point data: a length of 3 bytes and nothing else.
 name = b"\x28\x26" + struct.pack("<I", 4) + b"sine"
 at = data.index(name + bytes([0, 0, 0x30, 0, 0])) + len(name)
-if base == "empty":
+if length == "empty":
     # The length takes no bytes, as when it cannot be read.
     data[at + 2] = 0
 if sync:
@@ -72,8 +74,17 @@ EOF
 }
 check ticks120 120 ticks 0 226560
 check ticks60 60 ticks 0 453120
-check empty 120 empty 0 226560
+check empty 120 samples 0 226560 empty
 check sync 120 samples 48000 178560
 check ticks60sync 60 ticks 48000 405120
+PYTHONPATH=.. PYTHONDONTWRITEBYTECODE=1 python3 - "$DIR/96k.ptx" <<'EOF' || fail "96k: cannot write the session"
+import sys
+
+from ptx import entry, region, write_audio
+
+write_audio(sys.argv[1], 96000, [region(0, 0, 1)], [], [("One", [entry(0, 2000)])])
+EOF
+../../ptftool -v "$DIR/96k.ptx" > "$DIR/96k" || fail "96k: session not read"
+grep -q '^`region 0` r(0) w(0) @ 0, 1 ' "$DIR/96k" || fail "96k: the region has no length"
 echo "[ OK ]"
 echo ""

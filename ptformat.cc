@@ -1076,11 +1076,17 @@ PTFFormat::ticks_to_samples(uint64_t ticks) const {
 	return samples < (double)ZERO_TICKS ? (int64_t)(samples + 0.5) : (int64_t)ZERO_TICKS;
 }
 
-/* A stored position in samples at the target rate: from ZERO_TICKS up it
- * is in ticks, offset by ZERO_TICKS, and below in samples. */
+/* Whether a stored position is in ticks, offset by ZERO_TICKS: those from
+ * it up are, and those below are in samples. */
+static bool
+in_ticks(uint64_t stored) {
+	return stored >= ZERO_TICKS;
+}
+
+/* A stored position in samples at the target rate. */
 int64_t
 PTFFormat::stored_position(uint64_t stored) const {
-	if (stored >= ZERO_TICKS)
+	if (in_ticks(stored))
 		return ticks_to_samples(stored - ZERO_TICKS);
 	return (int64_t)(stored * _ratefactor);
 }
@@ -1147,10 +1153,9 @@ PTFFormat::playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_sl
 		sl.entry = c->child[0].offset;
 		sl.fade = is_fade_entry(c->child[0], *c);
 		uint64_t stored = u_endian_read8(&_ptfunxored[sl.entry + 9], false);
-		/* From ZERO_TICKS up the position is in ticks, not samples, and
-		 * the edits would write samples over it. This also keeps out
+		/* The edits would write samples over ticks. This also keeps out
 		 * the values of a damaged file that do not convert safely. */
-		if (stored >= ZERO_TICKS)
+		if (in_ticks(stored))
 			return false;
 		int64_t at = (int64_t)(stored * _ratefactor);
 		int64_t length = 0;
@@ -4018,6 +4023,9 @@ PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
 	r.syncoffset = (int64_t)(t.sync*_ratefactor);
 	r.synced = t.synced;
 	r.length = (int64_t)(t.length*_ratefactor);
+	/* Scaling must not leave a region with nothing. */
+	if (r.length == 0 && t.length > 0)
+		r.length = 1;
 	r.wave = f;
 	r.midi = m;
 }
@@ -4286,7 +4294,7 @@ PTFFormat::parserest(void) {
 										continue;
 									}
 									uint64_t stored = entry_stored(*e);
-									ti.ticks = (stored >= ZERO_TICKS);
+									ti.ticks = in_ticks(stored);
 									/* A region with a sync point is placed by
 									 * it. */
 									ti.reg.startpos = std::max((int64_t)0,

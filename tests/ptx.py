@@ -38,3 +38,43 @@ def write(path, rate, tempos, *blocks):
         f.write(block(0x1028, bytes([0, 24]), struct.pack("<I", rate), bytes(8)))
         f.write(block(0x2028, b"Tempo", *tempos, bytes(8)))
         f.write(b"".join(blocks))
+
+
+def region(number, offset, length, sync=0, first=1):
+    """The id is first + number, sixteen times."""
+    point = bytes([sync]) if sync else b""
+    data = struct.pack("<BBBBBH", 0, 0x20, 0x20 | len(point), 0, 0, offset) + point + struct.pack("<H", length)
+    uid = bytes([0xFF]) + bytes([first + number] * 16)
+    return block(0x2629, block(0x2628, string("region %d" % number), data),
+                 struct.pack("<IH", 0, 0), bytes(16), uid, bytes(8))
+
+
+def fade(kind, length):
+    return block(0x262F, bytes(5), bytes([0x22 if kind == 2 else 0x20, 0, 0]),
+                 struct.pack("<H", length) * (2 if kind == 2 else 1), bytes([kind, 2]), bytes(13))
+
+
+def entry(index, position, is_fade=False):
+    placed = block(0x104F, bytes(2), struct.pack("<IBQ", index, 0, position), bytes(20))
+    return block(0x1050, placed, bytes([1 if is_fade else 0, 1, 1]))
+
+
+def write_audio(path, rate, regions, fades, tracks):
+    """A session at 125 bpm with one file, ramp.wav. A track is its name and
+    the entries of each of its channels."""
+    channels = [(name, entries) for name, *lists in tracks for entries in lists]
+    ids = iter(range(len(channels)))
+    write(
+        path, rate, [tempo(0, 125)],
+        block(0x1004, struct.pack("<I", 1),
+              block(0x103A, bytes(9), string("ramp.wav"), b"EVAW", bytes(5))),
+        block(0x262A, struct.pack("<I", len(regions)), *regions),
+        block(0x2630, struct.pack("<I", len(fades)), *fades),
+        block(0x1015, struct.pack("<I", len(tracks)), *[
+            block(0x1014, string(name), bytes(1), struct.pack("<I", len(lists)),
+                  *[struct.pack("<H", next(ids)) for _ in lists])
+            for name, *lists in tracks]),
+        block(0x1054, struct.pack("<I", len(channels)), *[
+            block(0x1052, string(name), struct.pack("<I", len(entries)), *entries)
+            for name, entries in channels]),
+    )

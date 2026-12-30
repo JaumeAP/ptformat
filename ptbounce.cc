@@ -251,21 +251,6 @@ struct span {
 	span () : from (0), to (0), cross (false) {}
 };
 
-/* The edge of a region that a fade's edge at stands for, among those in
- * known. On a track in ticks each is rounded to samples on its own, so
- * they can be one sample apart; at itself when there is none so near. */
-static int64_t
-snap(int64_t at, const set<int64_t>& known)
-{
-	if (!known.count(at)) {
-		if (known.count(at - 1))
-			return at - 1;
-		if (known.count(at + 1))
-			return at + 1;
-	}
-	return at;
-}
-
 /* Two regions that touch on a track in ticks can read one sample apart or
  * overlapping by one: end the first where the next one starts. */
 static void
@@ -286,6 +271,77 @@ join_regions(vector<PTFFormat::track_t>& placed)
 			make_pair(placed[i].index, max(end - 1, r.startpos + 1)));
 		if (next != starts.end() && next->first == placed[i].index && next->second <= end + 1)
 			r.length = next->second - r.startpos;
+	}
+}
+
+/* Regions by the channel and the sample of one of their edges. */
+typedef multimap<pair<uint16_t, int64_t>, size_t> edges;
+
+/* The regions of a channel with their edge at a fade's edge. In ticks each
+ * is rounded to samples on its own, so when none is there, those in ticks
+ * a sample before, or else a sample after. */
+static vector<size_t>
+at_edge(const edges& known, const vector<span>& spans, uint16_t channel, int64_t at)
+{
+	static const int shift[3] = { 0, -1, 1 };
+	vector<size_t> found;
+	for (int k = 0; k < 3 && found.empty(); k++) {
+		pair<edges::const_iterator, edges::const_iterator> range =
+			known.equal_range(make_pair(channel, at + shift[k]));
+		for (edges::const_iterator e = range.first; e != range.second; ++e) {
+			if (k == 0 || spans[e->second].t.ticks)
+				found.push_back(e->second);
+		}
+	}
+	return found;
+}
+
+/* The fades of each placement, matched by position: a fade-in starts where
+ * a region starts, a fade-out ends where one ends, and a crossfade's cut is
+ * where one ends and the next starts. Fades are matched on every channel of
+ * the track, as Pro Tools fades all channels together. Across a crossfade
+ * each region plays on from its file past its own edge. */
+static void
+match_fades(vector<span>& spans, const vector<PTFFormat::fade_t>& fades,
+	const string& track, const vector<uint16_t>& chans)
+{
+	edges starts, ends;
+	for (size_t i = 0; i < spans.size(); i++) {
+		starts.insert(make_pair(make_pair(spans[i].t.index, spans[i].from), i));
+		ends.insert(make_pair(make_pair(spans[i].t.index, spans[i].to), i));
+	}
+	for (vector<PTFFormat::fade_t>::const_iterator fd = fades.begin(); fd != fades.end(); ++fd) {
+		if (fd->track != track || fd->length <= 0)
+			continue;
+		bool cross = (fd->type == 1);
+		/* From the start of the fade to the start of a region, and to
+		 * the end of one. */
+		int64_t lead = cross ? fd->split : 0, trail = cross ? fd->split : fd->length;
+		fade ramp;
+		ramp.length = fd->length;
+		ramp.shape = fd->shape;
+		for (size_t c = 0; c < chans.size(); c++) {
+			/* The ramp goes where the region's edge is. */
+			vector<size_t> hit;
+			if (cross || fd->type == 3)
+				hit = at_edge(starts, spans, chans[c], fd->start + lead);
+			for (size_t i = 0; i < hit.size(); i++) {
+				span& sp = spans[hit[i]];
+				ramp.start = sp.t.reg.startpos - lead;
+				sp.in = ramp;
+				sp.cross = cross;
+				sp.from = min(sp.from, ramp.start);
+			}
+			hit.clear();
+			if (cross || fd->type == 2)
+				hit = at_edge(ends, spans, chans[c], fd->start + trail);
+			for (size_t i = 0; i < hit.size(); i++) {
+				span& sp = spans[hit[i]];
+				ramp.start = sp.t.reg.startpos + sp.t.reg.length - trail;
+				sp.out = ramp;
+				sp.to = max(sp.to, ramp.start + ramp.length);
+			}
+		}
 	}
 }
 
@@ -483,51 +539,13 @@ int main (int argc, char **argv) {
 		return 2;
 	}
 
-	/* The fades of each placement, matched by position: a fade-in
-	 * starts where a region starts, a fade-out ends where one ends,
-	 * and a crossfade's cut is where one ends and the next starts.
-	 * Fades are matched on every channel of the track, as Pro Tools
-	 * fades all channels together. Across a crossfade each region
-	 * plays on from its file past its own edge. */
-	set<int64_t> starts, ends;
+	vector<span> spans(placed.size());
 	for (size_t i = 0; i < placed.size(); i++) {
-		starts.insert(placed[i].reg.startpos);
-		ends.insert(placed[i].reg.startpos + placed[i].reg.length);
+		spans[i].t = placed[i];
+		spans[i].from = placed[i].reg.startpos;
+		spans[i].to = placed[i].reg.startpos + placed[i].reg.length;
 	}
-	vector<span> spans;
-	for (size_t i = 0; i < placed.size(); i++) {
-		span sp;
-		sp.t = placed[i];
-		int64_t rs = sp.t.reg.startpos, re = rs + sp.t.reg.length;
-		sp.from = rs;
-		sp.to = re;
-		for (vector<PTFFormat::fade_t>::const_iterator fd = ptf.fades().begin(); fd != ptf.fades().end(); ++fd) {
-			if (fd->track != track || fd->length <= 0)
-				continue;
-			int64_t fs = fd->start, fe = fd->start + fd->length, cut = fd->start + fd->split;
-			fade ramp;
-			ramp.length = fd->length;
-			ramp.shape = fd->shape;
-			/* The ramp goes where the region's edge is. */
-			int64_t head = fd->type == 1 ? cut : fs, tail = fd->type == 1 ? cut : fe;
-			if (sp.t.ticks) {
-				head = snap(head, starts);
-				tail = snap(tail, ends);
-			}
-			if ((fd->type == 3 || fd->type == 1) && head == rs) {
-				sp.in = ramp;
-				sp.in.start = rs - (fd->type == 1 ? fd->split : 0);
-				sp.cross = (fd->type == 1);
-				sp.from = min(sp.from, sp.in.start);
-			}
-			if ((fd->type == 2 || fd->type == 1) && tail == re) {
-				sp.out = ramp;
-				sp.out.start = re - (fd->type == 1 ? fd->split : fd->length);
-				sp.to = max(sp.to, sp.out.start + sp.out.length);
-			}
-		}
-		spans.push_back(sp);
-	}
+	match_fades(spans, ptf.fades(), track, chans);
 	/* Regions can overlap on a track, and Pro Tools then plays the one
 	 * on top. Which one that is has not been found in the session, so
 	 * the one that starts later is taken to be on top, as when a take

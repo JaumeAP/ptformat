@@ -27,8 +27,8 @@
  * Regions are matched by the UUID PT12 sessions store for each region,
  * which stays the same across saves. Pro Tools gives a trimmed region a
  * new UUID, and some saves renew every UUID, so a region removed and one
- * added with the same name and file are taken as the same region:
- * trimmed if its offset or length changed, unchanged otherwise. Reports
+ * added with the same name and file are taken as the same region, and
+ * reported only if its offset, length or sync point changed. Reports
  * regions added, removed, renamed and trimmed (offset, length or file
  * changed), sync points changed, and audio track placements added,
  * removed and moved. Positions are in samples and in h:mm:ss.sss from
@@ -94,6 +94,17 @@ print_region(const char *tag, const PTFFormat::region_t& r)
 		tag, r.name.c_str(), r.wave.filename.c_str(), r.sampleoffset, r.length);
 }
 
+/* Report a region whose offset, length or file changed; false when none did. */
+static bool
+report_trim(const PTFFormat::region_t& a, const PTFFormat::region_t& b)
+{
+	if (a.sampleoffset == b.sampleoffset && a.length == b.length && a.wave.filename == b.wave.filename)
+		return false;
+	print_region("  trimmed", a);
+	print_region("       to", b);
+	return true;
+}
+
 /* Report a sync point added, removed or moved; false when it is the same. */
 static bool
 report_sync(const PTFFormat::region_t& a, const PTFFormat::region_t& b)
@@ -143,13 +154,8 @@ int main (int argc, char **argv) {
 			printf("  renamed `%s` -> `%s`\n", r->second.name.c_str(), o->second.name.c_str());
 			nren++;
 		}
-		if (o->second.sampleoffset != r->second.sampleoffset ||
-				o->second.length != r->second.length ||
-				o->second.wave.filename != r->second.wave.filename) {
-			print_region("  trimmed", r->second);
-			print_region("       to", o->second);
+		if (report_trim(r->second, o->second))
 			ntrim++;
-		}
 		if (report_sync(r->second, o->second))
 			nsync++;
 	}
@@ -171,15 +177,13 @@ int main (int argc, char **argv) {
 		}
 		/* Some saves give every region a new id; unchanged ones are not
 		 * a difference. */
-		bool trimmed = (o->sampleoffset != r->sampleoffset || o->length != r->length);
-		if (trimmed) {
-			print_region("  trimmed", *r);
-			print_region("       to", *o);
+		bool trimmed = report_trim(*r, *o);
+		bool synced = report_sync(*r, *o);
+		if (trimmed)
 			ntrim++;
-		}
-		if (report_sync(*r, *o))
+		if (synced)
 			nsync++;
-		else if (!trimmed)
+		if (!trimmed && !synced)
 			nreid++;
 		added.erase(o);
 		r = removed.erase(r);

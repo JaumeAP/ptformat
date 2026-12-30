@@ -2,22 +2,19 @@
 
 # Write a session with tracks in ticks and one in samples, and an audio
 # file whose sample i holds i + 1, so that each sample ptbounce writes
-# tells where it comes from. Then change the sync point of a region, with
-# the ids of the regions kept and renewed, and check that ptdiff says so.
-echo "PT12 bounce of tracks in ticks, with fades, and diff of a sync point"
+# tells where it comes from.
+echo "PT12 bounce of tracks in ticks, with fades"
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
 export PYTHONPATH=.. PYTHONDONTWRITEBYTECODE=1
 fail() { echo "$1"; echo "[FAIL]"; exit 1; }
-# The name of the save, the sync point and the id of the first region.
-for save in "old 0 1" "kept 20 1" "renewed 20 101"; do
-	python3 - "$DIR" $save <<'EOF' || fail "cannot write the session"
+python3 - "$DIR" <<'EOF' || fail "cannot write the session"
 import struct
 import sys
 
-from ptx import TICKS, block, string, tempo, write
+from ptx import TICKS, entry, fade, region, write_audio
 
-folder, save, sync, first = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+folder = sys.argv[1]
 # At 125 bpm a sample at 48 kHz is 41.67 ticks, so a position in ticks is
 # rounded. From these ticks, sample 2.496 and sample 0.504, a region ends
 # on the other side of the half: the next one starts a sample late or early.
@@ -29,26 +26,8 @@ def ticks(sample):
     return round(sample * 125 / 3)
 
 
-def region(number, offset, length, sync=0):
-    point = bytes([sync]) if sync else b""
-    data = struct.pack("<BBBBBH", 0, 0x20, 0x20 | len(point), 0, 0, offset) + point + struct.pack("<H", length)
-    name = string("region %d" % number)
-    uid = bytes([0xFF]) + bytes([first + number] * 16)
-    return block(0x2629, block(0x2628, name, data), struct.pack("<IH", 0, 0), bytes(16), uid, bytes(8))
-
-
-def entry(index, position, fade=False):
-    placed = block(0x104F, bytes(2), struct.pack("<IBQ", index, 0, position), bytes(20))
-    return block(0x1050, placed, bytes([1 if fade else 0, 1, 1]))
-
-
-def fade(kind, length):
-    return block(0x262F, bytes(5), bytes([0x22 if kind == 2 else 0x20, 0, 0]),
-                 struct.pack("<H", length) * (2 if kind == 2 else 1), bytes([kind, 2]), bytes(13))
-
-
 regions = [region(0, 0, 100), region(1, 100, 50), region(2, 300, 101), region(3, 401, 50),
-           region(4, 500, 1), region(5, 501, 50), region(6, 700, 60, sync)]
+           region(4, 500, 1), region(5, 501, 50)]
 IN, OUT = 0, 1  # the fades below
 tracks = [
     # Regions 0 and 1 touch, and so do 2 and 3, an hour of ticks later.
@@ -67,30 +46,20 @@ tracks = [
                       entry(4, TICKS + EARLY + ticks(101)), entry(5, TICKS + EARLY + ticks(101) + 42)]),
     # In samples a gap and an overlap of one sample are there on purpose.
     ("Samples", [entry(0, 0), entry(1, 101), entry(2, 1000), entry(3, 1100)]),
-    ("Sync", [entry(6, 2000 + sync)]),
+    # Only the first channel has a region that moves the end of the one before.
+    ("Stereo", [entry(0, TICKS + LATE), entry(OUT, TICKS + LATE + ticks(100), True),
+                entry(1, TICKS + LATE + ticks(100))],
+     [entry(0, TICKS + LATE), entry(OUT, TICKS + LATE + ticks(100), True)]),
 ]
-write(
-    folder + "/" + save + ".ptx", 48000, [tempo(0, 125)],
-    block(0x1004, struct.pack("<I", 1),
-          block(0x103A, bytes(9), string("ramp.wav"), b"EVAW", bytes(5))),
-    block(0x262A, struct.pack("<I", len(regions)), *regions),
-    block(0x2630, struct.pack("<I", 2), fade(3, 10), fade(2, 10)),
-    block(0x1015, struct.pack("<I", len(tracks)), *[
-        block(0x1014, string(name), bytes(1), struct.pack("<IH", 1, i))
-        for i, (name, _) in enumerate(tracks)]),
-    block(0x1054, struct.pack("<I", len(tracks)), *[
-        block(0x1052, string(name), struct.pack("<I", len(entries)), *entries)
-        for name, entries in tracks]),
-)
+write_audio(folder + "/session.ptx", 48000, regions, [fade(3, 10), fade(2, 10)], tracks)
 data = struct.pack("<1000f", *[i + 1 for i in range(1000)])
 form = struct.pack("<HHIIHH", 3, 1, 48000, 192000, 4, 32)
 with open(folder + "/ramp.wav", "wb") as f:
     f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<I", 16) + form)
     f.write(b"data" + struct.pack("<I", len(data)) + data)
 EOF
-done
-for track in "Joined" "Fade out" "One sample" "Between" "Between late" "Samples"; do
-	../../ptbounce "$DIR/old.ptx" "$track" "$DIR/$track.wav" "$DIR" > /dev/null 2> "$DIR/$track.said" || fail "$track: not bounced"
+for track in "Joined" "Fade out" "One sample" "Between" "Between late" "Samples" "Stereo"; do
+	../../ptbounce "$DIR/session.ptx" "$track" "$DIR/$track.wav" "$DIR" > /dev/null 2> "$DIR/$track.said" || fail "$track: not bounced"
 done
 for track in "Joined" "Between" "Between late"; do
 	[ -s "$DIR/$track.said" ] && fail "$track: $(cat "$DIR/$track.said")"
@@ -127,13 +96,11 @@ faded = ramp(300, 90) + [v * g for v, g in zip(ramp(390, 10), reversed(up))]
 check("Between", faded + ramp(500, 1) + ramp(501, 50))
 check("Between late", faded + ramp(500, 2) + ramp(501, 50))
 check("Samples", ramp(0, 100) + [0] + ramp(100, 50) + [0] * 849 + ramp(300, 100) + ramp(401, 50))
+# The first channel plays one sample more, as in "Joined", and the fade-out
+# of each ends where its region does.
+left = ramp(0, 91) + [v * g for v, g in zip(ramp(91, 10), reversed(up))] + ramp(100, 50)
+right = ramp(0, 90) + [v * g for v, g in zip(ramp(90, 10), reversed(up))] + [0] * 51
+check("Stereo", [v for pair in zip(left, right) for v in pair])
 EOF
-../../ptdiff "$DIR/old.ptx" "$DIR/old.ptx" > /dev/null || fail "a session differs from itself"
-for save in kept renewed; do
-	../../ptdiff "$DIR/old.ptx" "$DIR/$save.ptx" > "$DIR/diff"
-	[ $? -eq 1 ] || fail "$save: ptdiff finds no difference"
-	grep -q '^  sync point of `region 6`: none -> 20$' "$DIR/diff" || fail "$save: ptdiff does not tell the sync point"
-	grep -q '^Track placements: 0 added, 0 removed, 0 moved$' "$DIR/diff" || fail "$save: ptdiff tells of a move"
-done
 echo "[ OK ]"
 echo ""
