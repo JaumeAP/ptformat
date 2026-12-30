@@ -1,7 +1,8 @@
 #!/bin/sh
 
 # Write a session, then change the sync point of a region, with the ids of
-# the regions kept and renewed, and check that ptdiff says so.
+# the regions kept and renewed, and check that ptdiff says so. It reads at
+# 48 kHz: at 44.1 kHz the start and the sync point need scaling.
 echo "PT12 diff of a sync point"
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
@@ -14,16 +15,22 @@ from ptx import entry, region, write_audio
 
 # The name of the save, the sync point and the id of the first region.
 for save, sync, first in (("old", 0, 1), ("kept", 20, 1), ("renewed", 20, 101)):
-    write_audio(sys.argv[1] + "/" + save + ".ptx", 48000,
-                [region(0, 0, 100, 0, first), region(1, 700, 60, sync, first)], [],
-                [("Sync", [entry(0, 0), entry(1, 2000 + sync)])])
+    for rate in (48000, 44100):
+        write_audio("%s/%s%d.ptx" % (sys.argv[1], save, rate), rate,
+                    [region(0, 0, 100, 0, first), region(1, 700, 60, sync, first)], [],
+                    [("Sync", [entry(0, 0), entry(1, 2000 + sync)])])
 EOF
-../../ptdiff "$DIR/old.ptx" "$DIR/old.ptx" > /dev/null || fail "a session differs from itself"
-for save in kept renewed; do
-	../../ptdiff "$DIR/old.ptx" "$DIR/$save.ptx" > "$DIR/diff"
-	[ $? -eq 1 ] || fail "$save: ptdiff finds no difference"
-	grep -q '^  sync point of `region 1`: none -> 20$' "$DIR/diff" || fail "$save: ptdiff does not tell the sync point"
-	grep -q '^Track placements: 0 added, 0 removed, 0 moved$' "$DIR/diff" || fail "$save: ptdiff tells of a move"
-done
+../../ptdiff "$DIR/old48000.ptx" "$DIR/old48000.ptx" > /dev/null || fail "a session differs from itself"
+# check SAVE RATE SYNC
+check() {
+	../../ptdiff "$DIR/old$2.ptx" "$DIR/$1$2.ptx" > "$DIR/diff"
+	[ $? -eq 1 ] || fail "$1 at $2: ptdiff finds no difference"
+	grep -q "^  sync point of \`region 1\`: none -> $3\$" "$DIR/diff" || fail "$1 at $2: ptdiff does not tell the sync point"
+	grep -q '^Track placements: 0 added, 0 removed, 0 moved$' "$DIR/diff" || fail "$1 at $2: ptdiff tells of a move"
+}
+check kept 48000 20
+check renewed 48000 20
+check kept 44100 21
+check renewed 44100 21
 echo "[ OK ]"
 echo ""

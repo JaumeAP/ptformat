@@ -1091,6 +1091,23 @@ PTFFormat::stored_position(uint64_t stored) const {
 	return (int64_t)(stored * _ratefactor);
 }
 
+/* A stored length in samples at the target rate: 0 only when it is 0, as
+ * scaling must not leave a region with nothing. */
+int64_t
+PTFFormat::stored_length(uint64_t stored) const {
+	return stored ? std::max((int64_t)1, (int64_t)(stored * _ratefactor)) : 0;
+}
+
+/* Where a region starts, in samples at the target rate, from the position
+ * stored for it: that of its sync point when it has one. In samples the
+ * point is taken off before scaling, which rounds only once. */
+int64_t
+PTFFormat::region_start(uint64_t stored, const region_t& r) const {
+	if (in_ticks(stored))
+		return std::max((int64_t)0, stored_position(stored) - r.syncoffset);
+	return stored > r.syncstored ? stored_position(stored - r.syncstored) : 0;
+}
+
 /* The position a 0x104f entry of 17 bytes or more holds, as stored (see
  * stored_position()). It takes the low 5 bytes of 8: the MIDI entries in
  * ticks set the top one to 0x40. */
@@ -4021,11 +4038,9 @@ PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
 	r.startpos = (int64_t)(t.start*_ratefactor);
 	r.sampleoffset = (int64_t)(t.offset*_ratefactor);
 	r.syncoffset = (int64_t)(t.sync*_ratefactor);
+	r.syncstored = t.sync;
 	r.synced = t.synced;
-	r.length = (int64_t)(t.length*_ratefactor);
-	/* Scaling must not leave a region with nothing. */
-	if (r.length == 0 && t.length > 0)
-		r.length = 1;
+	r.length = stored_length(t.length);
 	r.wave = f;
 	r.midi = m;
 }
@@ -4222,7 +4237,7 @@ PTFFormat::parserest(void) {
 											&& pos < ZERO_TICKS && plen < ZERO_TICKS) {
 										ti.reg.startpos = (int64_t)(pos * _ratefactor);
 										if (plen)
-											ti.reg.length = (int64_t)(plen * _ratefactor);
+											ti.reg.length = stored_length(plen);
 									}
 									if (ti.reg.index != 65535) {
 										_tracks.push_back(ti);
@@ -4295,10 +4310,7 @@ PTFFormat::parserest(void) {
 									}
 									uint64_t stored = entry_stored(*e);
 									ti.ticks = in_ticks(stored);
-									/* A region with a sync point is placed by
-									 * it. */
-									ti.reg.startpos = std::max((int64_t)0,
-										stored_position(stored) - ti.reg.syncoffset);
+									ti.reg.startpos = region_start(stored, ti.reg);
 									/* The entry's first byte is the mute of
 									 * this placement (per the pt_api format
 									 * notes, section 4.2). */

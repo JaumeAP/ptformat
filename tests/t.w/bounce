@@ -27,7 +27,7 @@ def ticks(sample):
 
 
 regions = [region(0, 0, 100), region(1, 100, 50), region(2, 300, 101), region(3, 401, 50),
-           region(4, 500, 1), region(5, 501, 50)]
+           region(4, 500, 1), region(5, 501, 50), region(6, 501, 50, 1)]
 IN, OUT = 0, 1  # the fades below
 tracks = [
     # Regions 0 and 1 touch, and so do 2 and 3, an hour of ticks later.
@@ -38,6 +38,9 @@ tracks = [
     # A region of one sample before a region that fades in.
     ("One sample", [entry(4, TICKS + HOUR), entry(IN, TICKS + HOUR + ticks(1), True),
                     entry(5, TICKS + HOUR + ticks(1))]),
+    # The same with a sync point: the region that fades in starts at sample 3,
+    # and the fade reads at 2, between it and the region of one sample at 1.
+    ("Synced", [entry(4, TICKS + 62), entry(IN, TICKS + 104, True), entry(6, TICKS + 146)]),
     # A region that ends a sample late, one of one sample and a third one,
     # which starts at the end of the second or a sample after it.
     ("Between", [entry(2, TICKS + EARLY), entry(OUT, TICKS + EARLY + ticks(101), True),
@@ -58,7 +61,7 @@ with open(folder + "/ramp.wav", "wb") as f:
     f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<I", 16) + form)
     f.write(b"data" + struct.pack("<I", len(data)) + data)
 EOF
-for track in "Joined" "Fade out" "One sample" "Between" "Between late" "Samples" "Stereo"; do
+for track in "Joined" "Fade out" "One sample" "Synced" "Between" "Between late" "Samples" "Stereo"; do
 	../../ptbounce "$DIR/session.ptx" "$track" "$DIR/$track.wav" "$DIR" > /dev/null 2> "$DIR/$track.said" || fail "$track: not bounced"
 done
 for track in "Joined" "Between" "Between late"; do
@@ -91,7 +94,9 @@ up = [(i + 0.5) / 10 for i in range(10)]
 # ends where the next one starts. Sample 2 is the start of the track.
 check("Joined", ramp(0, 101) + ramp(100, 50) + [0] * (144001 - 2 - 151) + ramp(300, 100) + ramp(401, 50))
 check("Fade out", ramp(0, 90) + [v * g for v, g in zip(ramp(90, 10), reversed(up))])
-check("One sample", ramp(500, 1) + [v * g for v, g in zip(ramp(501, 10), up)] + ramp(511, 40))
+fading = [v * g for v, g in zip(ramp(501, 10), up)] + ramp(511, 40)
+check("One sample", ramp(500, 1) + fading)
+check("Synced", ramp(500, 2) + fading)
 faded = ramp(300, 90) + [v * g for v, g in zip(ramp(390, 10), reversed(up))]
 check("Between", faded + ramp(500, 1) + ramp(501, 50))
 check("Between late", faded + ramp(500, 2) + ramp(501, 50))

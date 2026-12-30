@@ -59,9 +59,9 @@ def entry(index, position, is_fade=False):
     return block(0x1050, placed, bytes([1 if is_fade else 0, 1, 1]))
 
 
-def write_audio(path, rate, regions, fades, tracks):
+def write_audio(path, rate, regions, fades, tracks, *blocks):
     """A session at 125 bpm with one file, ramp.wav. A track is its name and
-    the entries of each of its channels."""
+    the entries of each of its channels. blocks go at the end."""
     channels = [(name, entries) for name, *lists in tracks for entries in lists]
     ids = iter(range(len(channels)))
     write(
@@ -77,4 +77,5 @@ def write_audio(path, rate, regions, fades, tracks):
         block(0x1054, struct.pack("<I", len(channels)), *[
             block(0x1052, string(name), struct.pack("<I", len(entries)), *entries)
             for name, entries in channels]),
+        *blocks,
     )

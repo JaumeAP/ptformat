@@ -112,6 +112,8 @@ public:
 		 * and older versions use it, so there it is not applied. */
 		bool        synced;
 		int64_t     syncoffset;
+		/* syncoffset as stored: at the rate of the session. */
+		uint64_t    syncstored;
 		wav_t       wave;
 		/* Channel of wave this region plays; read from PT10 on, 0 before. */
 		uint32_t    channel;
@@ -141,7 +143,7 @@ public:
 			std::transform (b.begin(), b.end(), b.begin(), ::tolower);
 			return a < b;
 		}
-		region_t (uint16_t idx = 0) : index (idx), startpos (0), sampleoffset (0), length (0), synced (false), syncoffset (0), channel (0), gain (0), muted (false) {}
+		region_t (uint16_t idx = 0) : index (idx), startpos (0), sampleoffset (0), length (0), synced (false), syncoffset (0), syncstored (0), channel (0), gain (0), muted (false) {}
 	};
 
 	/* A memory location: its number, name and position in samples at the
@@ -929,6 +931,8 @@ private:
 	bool in_file(uint64_t pos, uint32_t n) const;
 	int64_t ticks_to_samples(uint64_t ticks) const;
 	int64_t stored_position(uint64_t stored) const;
+	int64_t stored_length(uint64_t stored) const;
+	int64_t region_start(uint64_t stored, const region_t& r) const;
 	uint64_t entry_stored(const block_t& entry) const;
 	bool playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_slot>& slots, size_t& self);
 	bool reparse(void);
