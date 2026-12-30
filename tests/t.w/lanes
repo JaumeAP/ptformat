@@ -1,0 +1,96 @@
+#!/bin/sh
+
+# Automation lanes: no session in bins has an Atmos object or a lane with
+# several points, so write a small one with the block layout of the
+# sessions seen and check how ptftool names and scales each lane.
+echo "PT12 automation lanes of an Atmos object"
+DIR=$(mktemp -d)
+trap 'rm -rf "$DIR"' EXIT
+python3 - "$DIR/lanes.ptx" <<'EOF' || { echo "cannot write the session"; echo "[FAIL]"; exit 1; }
+import struct
+import sys
+
+
+def block(content, *payload):
+    data = struct.pack("<H", content) + b"".join(payload)
+    return struct.pack("<BHI", 0x5A, 1, len(data)) + data
+
+
+def string(s):
+    return struct.pack("<I", len(s)) + s.encode()
+
+
+def lane(*values):
+    """One point per value, one second apart at 48 kHz."""
+    points = b"".join(struct.pack("<Ih", 48000 * i, v) for i, v in enumerate(values))
+    size = 14 + len(points)
+    return block(0x260A, bytes([1, 0x46, 1, 0]), struct.pack("<IHIII", size, 0, len(values), 2, 0), points, bytes(2))
+
+
+def track_id(n):
+    return struct.pack("<I", 0x2A) + bytes([n] * 8)
+
+
+def strip(name, n, *slot):
+    playlist = block(0x102D, block(0x2619, string(name), track_id(n)))
+    return block(0x261C, block(0x261B, playlist, block(0x260D, *slot)))
+
+
+# The 14 lanes of a panner, each with its own values: lane n goes from n
+# to -n, so a lane read under another number shows.
+panner = block(0x260C, *[lane(n, -n) for n in range(14)])
+empty = block(0x260C, bytes(14))
+names = ["Object", "Old object", "Bed"]
+strips = [
+    # Level, mute, the optional lane, panners, unknown lane, object lane.
+    strip(names[0], 1, lane(-100, 30), lane(0, 1), lane(-1440, -60), panner, empty, lane(50, 70), lane(1)),
+    # An older session lacks the optional lane: the object lane is lane 3.
+    strip(names[1], 2, lane(0), lane(0), panner, empty, lane(0), lane(1)),
+    # No object lane, and a panner of 2 lanes: its lane 1 is the rear.
+    strip(names[2], 3, lane(0), lane(0), block(0x260C, lane(-100, 100), lane(-90, 90)), empty, lane(50, 70)),
+]
+tracks = [block(0x251A, bytes(2), string(s), track_id(i + 1), bytes(4)) for i, s in enumerate(names)]
+body = b"".join([
+    block(0x87F2, bytes(2)),
+    block(0x2067, bytes(18), struct.pack("<I", 10), bytes(80)),
+    block(0x1028, bytes([0, 24]), struct.pack("<I", 48000), bytes(8)),
+    block(0x262A, bytes(4)),  # an empty region list
+    block(0x2519, *tracks),
+    block(0x2624, *strips),
+])
+# The last header byte is the key: 0 leaves the rest as it is.
+header = b"\x03" + b"0010111100101011" + bytes([0, 5, 0])
+with open(sys.argv[1], "wb") as f:
+    f.write(header + body)
+EOF
+../../ptftool -v "$DIR/lanes.ptx" > "$DIR/out" || { echo "session not read"; echo "[FAIL]"; exit 1; }
+sed -n '/^Automation /,/^$/p' "$DIR/out" | sed '1d;$d' > "$DIR/lanes"
+panner() {
+	echo "$1 pan L: (0, 0) (48000, 0)"
+	echo "$1 pan L lane 1 (rear left/right): (0, 1) (48000, -1)"
+	echo "$1 pan L lane 2 (front/rear): (0, 2) (48000, -2)"
+	for n in 3 4 5 6 7; do
+		echo "$1 pan L lane $n: (0, $n) (48000, -$n)"
+	done
+	echo "$1 pan L lane 8 (height): (0, 8) (48000, -8)"
+	echo "$1 pan L lane 9 (size): (0, 9) (48000, -9)"
+	for n in 10 11 12 13; do
+		echo "$1 pan L lane $n: (0, $n) (48000, -$n)"
+	done
+}
+{
+	echo '`Object` s(0) slot 0 lane 0 (level): (0, -10) (48000, 3)'
+	echo '`Object` s(0) slot 0 lane 1 (mute): (0, 0) (48000, 1)'
+	echo '`Object` s(0) slot 0 lane 2: (0, -144) (48000, -6)'
+	echo '`Object` s(0) slot 0 lane 3: (0, 50) (48000, 70)'
+	echo '`Object` s(0) slot 0 lane 4 (object): (0, 1)'
+	panner '`Object` s(0) slot 0'
+	echo '`Old object` s(1) slot 0 lane 3 (object): (0, 1)'
+	panner '`Old object` s(1) slot 0'
+	echo '`Bed` s(2) slot 0 lane 2: (0, 50) (48000, 70)'
+	echo '`Bed` s(2) slot 0 pan L: (0, -100) (48000, 100)'
+	echo '`Bed` s(2) slot 0 pan L lane 1 (rear left/right): (0, -90) (48000, 90)'
+} > "$DIR/want"
+diff "$DIR/want" "$DIR/lanes" || { echo "lanes read wrong"; echo "[FAIL]"; exit 1; }
+echo "[ OK ]"
+echo ""
