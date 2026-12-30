@@ -298,26 +298,6 @@ PTFFormat::cleanup(void) {
 	free_all_blocks();
 }
 
-int64_t
-PTFFormat::foundat(unsigned char *haystack, uint64_t n, const char *needle) {
-	int64_t found = 0;
-	uint64_t i, j, needle_n;
-	needle_n = strlen(needle);
-
-	for (i = 0; i < n; i++) {
-		found = i;
-		for (j = 0; j < needle_n; j++) {
-			if (haystack[i+j] != needle[j]) {
-				found = -1;
-				break;
-			}
-		}
-		if (found > 0)
-			return found;
-	}
-	return -1;
-}
-
 bool
 PTFFormat::jumpto(uint32_t *currpos, unsigned char *buf, const uint32_t maxoffset, const unsigned char *needle, const uint32_t needlelen) {
 	uint64_t i;
@@ -2265,7 +2245,7 @@ PTFFormat::parse_version() {
 	/* The bytes read below by their place in the file. */
 	if (!in_file(0, 0x41))
 		return failed;
-	if (_ptfunxored[0] != '\x03' && foundat(_ptfunxored, 0x100, BITCODE) != 1) {
+	if (_ptfunxored[0] != '\x03' && memcmp(&_ptfunxored[1], BITCODE, strlen(BITCODE)) != 0) {
 		return failed;
 	}
 
@@ -3295,6 +3275,10 @@ pan_lane_kind(uint16_t lane, size_t total)
 	case 2: return PTFFormat::LANE_PAN_FRONT_REAR;
 	case 8: return PTFFormat::LANE_PAN_HEIGHT;
 	case 9: return PTFFormat::LANE_PAN_SIZE;
+	case 10: return PTFFormat::LANE_PAN_ELEVATION;
+	case 11: return PTFFormat::LANE_PAN_ELEVATION_MODE;
+	case 12: return PTFFormat::LANE_PAN_ZONES;
+	case 13: return PTFFormat::LANE_PAN_SNAP;
 	}
 	return PTFFormat::LANE_UNKNOWN;
 }
@@ -3945,6 +3929,8 @@ PTFFormat::parse_three_point(uint32_t j) const {
 	uint8_t lengths = _ptfunxored[j + (is_bigendian ? 3 : 2)];
 	uint8_t offsetbytes = _ptfunxored[j + (is_bigendian ? 4 : 1)] >> 4;
 	uint8_t syncbytes = lengths & 0x0f;
+	/* Also when the values are cut off, so that the edits refuse it. */
+	t.synced = (syncbytes != 0);
 	uint8_t lengthbytes = lengths >> 4;
 	uint8_t startbytes = _ptfunxored[j + (is_bigendian ? 2 : 3)] >> 4;
 	if (!in_file((uint64_t)j + 5, offsetbytes + syncbytes + lengthbytes + startbytes))
@@ -3954,7 +3940,6 @@ PTFFormat::parse_three_point(uint32_t j) const {
 	t.offset = three_point_value(p, offsetbytes);
 	p += offsetbytes;
 	t.sync = three_point_value(p, syncbytes);
-	t.synced = (syncbytes != 0);
 	p += syncbytes;
 	t.length = three_point_value(p, lengthbytes);
 	p += lengthbytes;

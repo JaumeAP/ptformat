@@ -330,8 +330,8 @@ public:
 	 * some sessions lack LANE_LFE and the numbers shift. */
 	enum lane_kind {
 		/* Any lane not listed below. In a panner of 14: lanes 3 to 7
-		 * (100 in every session seen), 10 (1) and 11 to 13 (0), with
-		 * divergences and centre % among them. */
+		 * (100 in every session seen), which may be divergences and
+		 * centre %. */
 		LANE_UNKNOWN,
 		/* The track's volume in slot 0, the send level in the others,
 		 * in dB. */
@@ -363,7 +363,22 @@ public:
 		/* Height, 0 to 100: matches the ADM files of an Atmos session. */
 		LANE_PAN_HEIGHT,
 		/* Size of the object. */
-		LANE_PAN_SIZE
+		LANE_PAN_SIZE,
+		/* The last four of a panner of 14. Their order is the one of the
+		 * pan control types in the class names of the module of Pro
+		 * Tools that drives the renderer (DOLBYRMU, 2026.11), which
+		 * number the position, the height and the size as these lanes
+		 * do. Every session seen holds the defaults, so the meaning of
+		 * other values is not known.
+		 * Whether elevation is on: 1. */
+		LANE_PAN_ELEVATION,
+		/* The shape elevation follows (off, ceiling, sphere or wedge): 0. */
+		LANE_PAN_ELEVATION_MODE,
+		/* The speaker zones the object keeps out of, a mask: 0. */
+		LANE_PAN_ZONES,
+		/* Whether the object snaps to a speaker or pans continuously: 0,
+		 * continuous. */
+		LANE_PAN_SNAP
 	};
 
 	/* An automation lane of a mixer slot (see route_t for strip and
@@ -848,7 +863,6 @@ private:
 	bool jumpback(uint32_t *currpos, unsigned char *buf, const uint32_t maxoffset, const unsigned char *needle, const uint32_t needlelen);
 	bool jumpto(uint32_t *currpos, unsigned char *buf, const uint32_t maxoffset, const unsigned char *needle, const uint32_t needlelen);
 	bool foundin(std::string const& haystack, std::string const& needle);
-	int64_t foundat(unsigned char *haystack, uint64_t n, const char *needle);
 
 	std::string parsestring(uint32_t pos);
 	const std::string get_content_description(uint16_t ctype);

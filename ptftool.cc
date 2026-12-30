@@ -53,6 +53,10 @@ lane_name(PTFFormat::lane_kind kind)
 	case PTFFormat::LANE_PAN_FRONT_REAR: return " (front/rear)";
 	case PTFFormat::LANE_PAN_HEIGHT: return " (height)";
 	case PTFFormat::LANE_PAN_SIZE: return " (size)";
+	case PTFFormat::LANE_PAN_ELEVATION: return " (elevation on)";
+	case PTFFormat::LANE_PAN_ELEVATION_MODE: return " (elevation mode)";
+	case PTFFormat::LANE_PAN_ZONES: return " (zones off)";
+	case PTFFormat::LANE_PAN_SNAP: return " (snap)";
 	case PTFFormat::LANE_PAN:
 	case PTFFormat::LANE_AFTER_PAN:
 	case PTFFormat::LANE_UNKNOWN: break;
@@ -145,7 +149,7 @@ int main (int argc, char **argv) {
 				a->length);
 			if (verbose) {
 				printf(" c(%u)", a->channel);
-				if (a->syncoffset)
+				if (a->synced)
 					printf(" sync(%" PRId64 ")", a->syncoffset);
 				if (!a->uid.empty())
 					printf(" uid(%s)", a->uid.c_str());

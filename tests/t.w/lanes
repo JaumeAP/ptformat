@@ -78,7 +78,9 @@ def strip(name, n, *slots):
 # to -n, so a lane read under another number shows.
 panner = block(0x260C, *[lane(n, -n) for n in range(14)])
 empty = block(0x260C, bytes(14))
-names = ["Object", "Old object", "Bed", "Ticks"]
+# A lane without points; it stops short of where the first one would be.
+no_points = block(0x260A, bytes([1, 0x46, 1, 0]), struct.pack("<IHIHH", 14, 0, 0, 2, 0), bytes(6))
+names = ["Object", "Old object", "Bed", "Ticks", "No points"]
 strips = [
     # Level, mute, LFE level, panners, unknown lane, object lane.
     strip(names[0], 1, [lane(-100, 30), lane(0, 1), lane(-1440, -60), panner, empty, lane(50, 70), lane(1)]),
@@ -93,6 +95,8 @@ strips = [
           block(0x2627, block(0x2616, bytes(4),
                               param("Gain", 1, 1, 1920000, 0, 2**30, -2**30),
                               param("Mix", 2, 0, RATE, 2**30, 0)))),
+    # Last, so that the file ends with the lane.
+    strip(names[4], 5, [no_points]),
 ]
 tracks = [block(0x251A, bytes(2), string(s), track_id(i + 1), bytes(4)) for i, s in enumerate(names)]
 body = b"".join([
@@ -126,9 +130,10 @@ panner() {
 	done
 	echo "$1 pan L lane 8 (height): (0, 8) (48000, -8)"
 	echo "$1 pan L lane 9 (size): (0, 9) (48000, -9)"
-	for n in 10 11 12 13; do
-		echo "$1 pan L lane $n: (0, $n) (48000, -$n)"
-	done
+	echo "$1 pan L lane 10 (elevation on): (0, 10) (48000, -10)"
+	echo "$1 pan L lane 11 (elevation mode): (0, 11) (48000, -11)"
+	echo "$1 pan L lane 12 (zones off): (0, 12) (48000, -12)"
+	echo "$1 pan L lane 13 (snap): (0, 13) (48000, -13)"
 }
 {
 	echo '`Ticks` s(3) A: ?'
