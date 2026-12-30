@@ -339,7 +339,7 @@ make_spans(const vector<PTFFormat::track_t>& placed, const vector<PTFFormat::fad
 			 * one sample can have both its edges there, but it is not
 			 * the other side of itself. */
 			vector<size_t> before, after;
-			bool apart = false;
+			bool own_cut = false;
 			if (cross || fd->type == 2)
 				before = at_edge(ends, spans, chans[c], fd->start + trail, -1);
 			if (cross && !before.empty()) {
@@ -349,20 +349,20 @@ make_spans(const vector<PTFFormat::track_t>& placed, const vector<PTFFormat::fad
 					after = at_edge(starts, spans, chans[c], fd->start + lead, 1);
 					for (size_t i = 0; i < before.size(); i++)
 						after.erase(remove(after.begin(), after.end(), before[i]), after.end());
-					apart = !after.empty();
+					own_cut = !after.empty();
 				}
 			} else if (cross || fd->type == 3) {
 				after = at_edge(starts, spans, chans[c], fd->start + lead, 1);
 			}
 			for (size_t i = 0; i < before.size(); i++) {
 				span& sp = spans[before[i]];
-				ramp.start = apart ? fd->start : sp.t.reg.startpos + sp.t.reg.length - trail;
+				ramp.start = own_cut ? fd->start : sp.t.reg.startpos + sp.t.reg.length - trail;
 				sp.out = ramp;
 				sp.to = ramp.start + ramp.length;
 			}
 			for (size_t i = 0; i < after.size(); i++) {
 				span& sp = spans[after[i]];
-				ramp.start = apart ? fd->start : sp.t.reg.startpos - lead;
+				ramp.start = own_cut ? fd->start : sp.t.reg.startpos - lead;
 				sp.in = ramp;
 				sp.cross = cross;
 				sp.from = ramp.start;

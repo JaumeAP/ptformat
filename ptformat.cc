@@ -4285,15 +4285,14 @@ PTFFormat::parserest(void) {
 									/* The stored position is where a fade-in
 									 * starts, where a fade-out ends and the
 									 * cut of a crossfade. */
-									fd.start = stored_position(entry_stored(*e));
-									if (fd.type == 2)
-										fd.start -= fd.length;
-									else if (fd.type == 1)
-										fd.start -= fd.split;
-									/* At a lower rate stored_length() can
-									 * round up by one. */
-									if (fd.start == -1 && _ratefactor < 1)
-										fd.start = 0;
+									int64_t before = fd.type == 2 ? fd.length : fd.type == 1 ? fd.split : 0;
+									fd.start = stored_position(entry_stored(*e)) - before;
+									/* At a lower rate stored_length() can have
+									 * rounded one sample up from nothing. Any
+									 * other start below 0 is right: ptbounce
+									 * finds the fade's region by it. */
+									if (before == 1 && _ratefactor < 1)
+										fd.start = std::max((int64_t)0, fd.start);
 									_fades.push_back(fd);
 								}
 								continue;
