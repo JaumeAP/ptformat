@@ -250,6 +250,14 @@ struct span {
 	span () : from (0), to (0), cross (false) {}
 };
 
+/* Whether two edges are the same: on a track in ticks each is rounded to
+ * samples on its own, so they can be one sample apart. */
+static bool
+same_edge(int64_t a, int64_t b)
+{
+	return a - b <= 1 && b - a <= 1;
+}
+
 static bool
 starts_before(const span& a, const span& b)
 {
@@ -460,17 +468,20 @@ int main (int argc, char **argv) {
 				continue;
 			int64_t fs = fd->start, fe = fd->start + fd->length, cut = fd->start + fd->split;
 			fade ramp;
-			ramp.start = fs;
 			ramp.length = fd->length;
 			ramp.shape = fd->shape;
-			if ((fd->type == 3 && fs == rs) || (fd->type == 1 && cut == rs)) {
+			/* The ramp goes where the region's edge is. */
+			int64_t head = fd->type == 1 ? cut : fs, tail = fd->type == 1 ? cut : fe;
+			if ((fd->type == 3 || fd->type == 1) && same_edge(head, rs)) {
 				sp.in = ramp;
+				sp.in.start = fs + rs - head;
 				sp.cross = (fd->type == 1);
-				sp.from = min(sp.from, fs);
+				sp.from = min(sp.from, sp.in.start);
 			}
-			if ((fd->type == 2 && fe == re) || (fd->type == 1 && cut == re)) {
+			if ((fd->type == 2 || fd->type == 1) && same_edge(tail, re)) {
 				sp.out = ramp;
-				sp.to = max(sp.to, fe);
+				sp.out.start = fs + re - tail;
+				sp.to = max(sp.to, sp.out.start + sp.out.length);
 			}
 		}
 		spans.push_back(sp);

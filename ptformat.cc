@@ -1081,6 +1081,13 @@ PTFFormat::rename_region(const region_t& region, const std::string& name) {
 	return splice(at, 4 + oldlen, data, grow, std::vector<std::pair<uint32_t, uint32_t> >());
 }
 
+/* Whether the n bytes at pos are in the session: a damaged or cut file
+ * can end before what should follow a block. */
+bool
+PTFFormat::in_file(uint64_t pos, uint32_t n) const {
+	return pos + n <= _len;
+}
+
 /* Ticks from the start of the timeline to samples at the target rate,
  * following the tempo map; 120 bpm, Pro Tools' default, without one. */
 int64_t
@@ -1210,7 +1217,7 @@ PTFFormat::set_position(const track_t& placement, int64_t pos) {
 	std::vector<playlist_slot> slots;
 	size_t self;
 	/* From ZERO_TICKS up it would read back as ticks. */
-	if (pos < 0 || pos / _ratefactor >= (double)ZERO_TICKS || !playlist_of(e, list, slots, self))
+	if (pos < 0 || pos / _ratefactor + 0.5 >= (double)ZERO_TICKS || !playlist_of(e, list, slots, self))
 		return false;
 	int64_t length = slots[self].to - slots[self].from;
 	int64_t lo = std::min(slots[self].from, pos), hi = std::max(slots[self].to, pos + length);
@@ -2295,14 +2302,14 @@ PTFFormat::parse_version() {
 		if (b.content_type == 0x0003) {
 			// old
 			uint32_t skip = parsestring(b.offset + 3).size() + 8;
-			if ((uint64_t)b.offset + 3 + skip + 4 > _len)
-				return failed;
+			if (!in_file((uint64_t)b.offset + 3 + skip, 4))
+				return true;
 			_version = u_endian_read4(&_ptfunxored[b.offset + 3 + skip], is_bigendian);
 			failed = false;
 		} else if (b.content_type == 0x2067) {
 			// new
-			if ((uint64_t)b.offset + 24 > _len)
-				return failed;
+			if (!in_file(b.offset + 20, 4))
+				return true;
 			_version = 2 + u_endian_read4(&_ptfunxored[b.offset + 20], is_bigendian);
 			failed = false;
 		}
@@ -2698,6 +2705,11 @@ static bool read_id(unsigned char *buf, uint32_t pos, uint32_t end, bool bigendi
  * "TMS" tag; 30 bytes in, the event's position in ticks (8 bytes, offset
  * by ZERO_TICKS); 40 bytes in, the tempo as a double; 48 bytes in, the
  * ticks per quarter note. */
+static bool
+tempo_before(const PTFFormat::tempo_t& a, const PTFFormat::tempo_t& b) {
+	return a.pos < b.pos;
+}
+
 void
 PTFFormat::parsetempo(void) {
 	_tempos.clear();
@@ -2718,13 +2730,15 @@ PTFFormat::parsetempo(void) {
 			uint64_t ticks = u_endian_read8(&_ptfunxored[k + 30], false);
 			uint64_t bits = u_endian_read8(&_ptfunxored[k + 40], false);
 			memcpy(&t.bpm, &bits, sizeof t.bpm);
-			t.pos = (int64_t)ticks - (int64_t)ZERO_TICKS;
+			t.pos = (int64_t)(ticks - ZERO_TICKS);
 			/* A damaged file can hold any bits here. */
 			if (t.bpm > 0 && t.bpm < 10000)
 				_tempos.push_back(t);
 			k += 56;
 		}
 	}
+	/* ticks_to_samples() goes through them in time order. */
+	std::stable_sort(_tempos.begin(), _tempos.end(), tempo_before);
 }
 
 /* I/O setup: the 0x2603 block holds one 0x2602 per output or bus path
@@ -3903,6 +3917,9 @@ void
 PTFFormat::parse_three_point(uint32_t j, uint64_t& start, uint64_t& offset, uint64_t& length) {
 	uint8_t offsetbytes, lengthbytes, startbytes;
 
+	start = offset = length = 0;
+	if (!in_file(j, 5))
+		return;
 	if (is_bigendian) {
 		offsetbytes = (_ptfunxored[j+4] & 0xf0) >> 4;
 		lengthbytes = (_ptfunxored[j+3] & 0xf0) >> 4;
@@ -3916,6 +3933,8 @@ PTFFormat::parse_three_point(uint32_t j, uint64_t& start, uint64_t& offset, uint
 		//somethingbytes = (_ptfunxored[j+3] & 0xf);
 		//skipbytes = _ptfunxored[j+4];
 	}
+	if (!in_file((uint64_t)j + 5, offsetbytes + lengthbytes + startbytes))
+		return;
 
 	switch (offsetbytes) {
 	case 5:
@@ -4016,18 +4035,18 @@ PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
 	/* What follows the block is missing when the file is cut there: no
 	 * file then, and channel 0. */
 	uint32_t after = blk.offset + blk.block_size;
-	findex = ((uint64_t)after + 4 <= _len) ? u_endian_read4(&_ptfunxored[after], is_bigendian) : 65535;
+	findex = in_file(after, 4) ? u_endian_read4(&_ptfunxored[after], is_bigendian) : 65535;
 	/* From PT10 on, the file index is followed by the 2-byte channel of
 	 * that file the region plays (0 = L, 1 = R, ...), then two floats.
 	 * Older versions store other data there. */
-	r.channel = (_version >= 10 && (uint64_t)after + 6 <= _len)
+	r.channel = (_version >= 10 && in_file(after, 6))
 		? u_endian_read2(&_ptfunxored[after + 4], is_bigendian)
 		: 0;
 	/* PT12 sessions follow the two floats with 8 zero bytes, 0xff and a
 	 * 16-byte UUID per region that persists across saves. */
 	uint32_t u = after + 22;
 	r.uid.clear();
-	if (_version >= 10 && u + 17 <= _len && _ptfunxored[u] == 0xff) {
+	if (_version >= 10 && in_file(u, 17) && _ptfunxored[u] == 0xff) {
 		static const char hexdigits[] = "0123456789abcdef";
 		for (uint32_t k = 1; k <= 16; k++) {
 			r.uid += hexdigits[_ptfunxored[u + k] >> 4];
@@ -4119,7 +4138,7 @@ PTFFormat::parserest(void) {
 					 * from there when it names a known file. */
 					uint32_t end = c->offset + c->block_size;
 					if (c->content_type == 0x2629 &&
-							(uint64_t)d->offset + d->block_size + 4 <= _len &&
+							in_file(d->offset + d->block_size, 4) &&
 							u_endian_read4(&_ptfunxored[d->offset + d->block_size], is_bigendian) == 0xffffffff &&
 							c->block_size >= 21 &&
 							u_endian_read4(&_ptfunxored[end - 21], is_bigendian) == 0x2a &&
@@ -4225,7 +4244,7 @@ PTFFormat::parserest(void) {
 						if (d->content_type == 0x100f) {
 							for (vector<PTFFormat::block_t>::iterator e = d->child.begin();
 									e != d->child.end(); ++e) {
-								if (e->content_type == 0x100e) {
+								if (e->content_type == 0x100e && in_file(e->offset + 4, 4)) {
 									if (is_fade_entry(*e, *d)) {
 										verbose_printf("dropped fade region\n");
 										continue;
@@ -4238,6 +4257,8 @@ PTFFormat::parserest(void) {
 										continue;
 									if (!find_region(rawindex, ti.reg))
 										continue;
+									/* A placement that does not convert leaves
+									 * the region where its definition says. */
 									uint64_t pos, plen;
 									if (parse_placement(e->offset + 9, e->offset + e->block_size, pos, plen)
 											&& pos < ZERO_TICKS && plen < ZERO_TICKS) {
@@ -4464,7 +4485,7 @@ PTFFormat::parsemidi(void) {
 							parse_three_point(j, region_pos, zero_ticks, midi_len);
 							j = d->offset + d->block_size;
 							/* No chunk when the file is cut here. */
-							rindex = ((uint64_t)j + 4 <= _len) ? u_endian_read4(&_ptfunxored[j], is_bigendian) : UINT32_MAX;
+							rindex = in_file(j, 4) ? u_endian_read4(&_ptfunxored[j], is_bigendian) : UINT32_MAX;
 							region_t r (regionnumber++);
 							r.name = midiregionname;
 							r.startpos = (int64_t)0xe8d4a51000ULL;
@@ -4515,11 +4536,13 @@ PTFFormat::parsemidi(void) {
 							j += 4 + regionname.size();
 							parse_three_point(j, start, offset, length);
 							j = d->offset + d->block_size + 2;
+							if (!in_file(j, 2))
+								continue;
 							n = u_endian_read2(&_ptfunxored[j], is_bigendian);
 
 							for (vector<PTFFormat::block_t>::iterator e = d->child.begin();
 									e != d->child.end(); ++e) {
-								if (e->content_type == 0x2523) {
+								if (e->content_type == 0x2523 && in_file(e->offset + 39, 25)) {
 									// FIXME Compound MIDI region
 									j = e->offset + 39;
 									rawindex = u_endian_read4(&_ptfunxored[j], is_bigendian);
@@ -4579,7 +4602,7 @@ PTFFormat::parsemidi(void) {
 						if (d->content_type == 0x1056) {
 							for (vector<PTFFormat::block_t>::iterator e = d->child.begin();
 									e != d->child.end(); ++e) {
-								if (e->content_type == 0x104f) {
+								if (e->content_type == 0x104f && in_file(e->offset + 4, 10)) {
 									// MIDI region->MIDI track
 									track_t ti;
 									j = e->offset + 4;

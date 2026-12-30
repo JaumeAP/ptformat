@@ -1,0 +1,51 @@
+#!/bin/sh
+
+# Audio placed in ticks: no session seen has any, so store the position
+# of the region in a copy as ticks, at two tempos, and check that ptftool
+# gives it in samples and that ptmove refuses the move that the test
+# "move" makes in the original.
+echo "PT12 audio region placed in ticks"
+DIR=$(mktemp -d)
+trap 'rm -rf "$DIR"' EXIT
+FILE=../../bins/TestMXF.ptx
+fail() { echo "$1"; echo "[FAIL]"; exit 1; }
+for bpm in 120 60; do
+	python3 - "$FILE" "$DIR/$bpm.ptx" $bpm <<'EOF' || fail "cannot write the session"
+import struct
+import sys
+
+source, target, bpm = sys.argv[1], sys.argv[2], float(sys.argv[3])
+with open(source, "rb") as f:
+    data = bytearray(f.read())
+# Pro Tools 10 on: one key byte per 4096 bytes, from byte 0x14.
+delta = next(-i & 0xFF for i in range(256) if i * 11 & 0xFF == data[0x13])
+
+
+def crypt():
+    for i in range(0x14, len(data)):
+        data[i] ^= (i >> 12) * delta & 0xFF
+
+
+crypt()
+# The 0x104f of region 0 at sample 226560: 9.44 quarter notes at 120 bpm.
+entry = data.index(b"\x4f\x10\0\0" + struct.pack("<IBQ", 0, 0, 226560))
+# As the MIDI entries store ticks: offset by 10^12, 0x40 in the top byte.
+struct.pack_into("<Q", data, entry + 9, 10**12 + 9062400 | 0x40 << 56)
+# The session can hold the tempo map twice; the tempo is at +40 of an event.
+tempo = data.index(b"Const")
+while tempo >= 0:
+    struct.pack_into("<d", data, tempo + 40, bpm)
+    tempo = data.find(b"Const", tempo + 1)
+crypt()
+with open(target, "wb") as f:
+    f.write(data)
+EOF
+	../../ptftool -v "$DIR/$bpm.ptx" > "$DIR/$bpm" || fail "session not read"
+	grep -q "^@ 0: $bpm\$" "$DIR/$bpm" || fail "tempo $bpm not set"
+done
+grep -q '^`sine` t(0) r(0) @ 226560$' "$DIR/120" || fail "wrong at 120 bpm"
+grep -q '^`sine` t(0) r(0) @ 453120$' "$DIR/60" || fail "wrong at 60 bpm"
+../../ptmove "$DIR/120.ptx" "$DIR/moved.ptx" sine 226560 300000 > /dev/null 2>&1 && fail "moved a region in ticks"
+[ -e "$DIR/moved.ptx" ] && fail "refused edit wrote a file"
+echo "[ OK ]"
+echo ""
