@@ -2851,7 +2851,7 @@ PTFFormat::parsefade(uint32_t index, fade_t& fade) {
 			fade.type = _ptfunxored[pos];
 			fade.shape = _ptfunxored[pos + 1];
 			uint64_t length = (v2 > v1) ? v2 : v1;
-			fade.length = (int64_t)(length * _ratefactor);
+			fade.length = stored_length(length);
 			fade.split = (int64_t)(v1 * _ratefactor);
 			return true;
 		}

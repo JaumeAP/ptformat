@@ -332,16 +332,17 @@ make_spans(const vector<PTFFormat::track_t>& placed, const vector<PTFFormat::fad
 			/* The ramp goes where the region's edge is. A region of
 			 * one sample can start just before the one that fades
 			 * in: for starts, look after the fade's edge first. The
-			 * two regions of a crossfade share one cut. */
+			 * two regions of a crossfade share one cut, unless there
+			 * is a gap between them. */
 			vector<size_t> before, after;
 			if (cross || fd->type == 2)
 				before = at_edge(ends, spans, chans[c], fd->start + trail, -1);
 			if (cross && !before.empty()) {
 				const PTFFormat::region_t& r = spans[before[0]].t.reg;
 				after = at_edge(starts, spans, chans[c], r.startpos + r.length, 0);
-			} else if (cross || fd->type == 3) {
-				after = at_edge(starts, spans, chans[c], fd->start + lead, 1);
 			}
+			if (after.empty() && (cross || fd->type == 3))
+				after = at_edge(starts, spans, chans[c], fd->start + lead, 1);
 			for (size_t i = 0; i < before.size(); i++) {
 				span& sp = spans[before[i]];
 				ramp.start = sp.t.reg.startpos + sp.t.reg.length - trail;
