@@ -10,3 +10,5 @@ One line per finding, its file first: the next change of that file fixes it.
 5. `ptformat.cc`, `parse_placement()`: values that are too large overflow `int64_t` (upstream). Limit them.
 6. `ptformat.cc`, `parseblocks()`: `block_size` is used uninitialised, so one stray byte between blocks can make it miss the next block. Set it to 0 first.
 7. `ptformat.cc`, `parse_region_info()` and `parsemidi()`: some reads just after a child block have no bounds check. Check them against `_len`.
+8. `ptformat/ptformat.h`: the comments of the playlist edits do not say that they refuse a playlist with positions in ticks or with entries shorter than 47 bytes.
+9. `ptformat.cc`, `set_position()`: it has no upper limit, so it can write a position that `playlist_of()` then refuses as ticks. Refuse positions from `ZERO_TICKS` up.
