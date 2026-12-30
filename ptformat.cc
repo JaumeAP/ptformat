@@ -1186,7 +1186,7 @@ PTFFormat::playlist_of(uint32_t e, const block_t*& list, std::vector<playlist_sl
 			region_t r;
 			/* The position is that of the sync point of a region that has
 			 * one: a layout to refuse until the edits are tried on it. */
-			if (!find_region(u_endian_read4(&_ptfunxored[sl.entry + 4], false), r) || r.syncoffset)
+			if (!find_region(u_endian_read4(&_ptfunxored[sl.entry + 4], false), r) || r.synced)
 				return false;
 			length = r.length;
 			sl.from = at;
@@ -2262,6 +2262,9 @@ PTFFormat::parse_version() {
 	bool failed = true;
 	struct block_t b;
 
+	/* The bytes read below by their place in the file. */
+	if (!in_file(0, 0x41))
+		return failed;
 	if (_ptfunxored[0] != '\x03' && foundat(_ptfunxored, 0x100, BITCODE) != 1) {
 		return failed;
 	}
@@ -3211,23 +3214,28 @@ PTFFormat::set_input(const std::string& id, const std::string& input)
 	return ok;
 }
 
-/* An automation lane, the payload of len bytes at pl of a 0x260a or 0x260b
- * block: the id 01 46 01 00, its size (payload minus 10, 4 bytes), the time
- * base (2 bytes: 0 samples, 1 ticks), the point count (4), the width of a
- * value (2), the count minus one (2), the position of the first point (8:
- * 0, or ZERO_TICKS in ticks) and its value; then each other point, a
- * position from the first (4) and a value; and 2 zero bytes. Fills points;
- * false when the block does not match. */
+/* An automation lane, a 0x260a or 0x260b block of size bytes at offset
+ * (its content type). The payload: the id 01 46 01 00, its size (payload
+ * minus 10, 4 bytes), the time base (2 bytes: 0 samples, 1 ticks), the
+ * point count (4), the width of a value (2), the count minus one (2), the
+ * position of the first point (8: 0, or ZERO_TICKS in ticks) and its
+ * value; then each other point, a position from the first (4) and a value;
+ * and 2 zero bytes. width is the only width to accept, or 0 for any. Fills
+ * points; false when the block does not match. */
 bool
-PTFFormat::read_lane(uint32_t pl, uint32_t len, std::vector<parampoint_t>& points) const {
-	if (len < 24 || u_endian_read4(&_ptfunxored[pl], is_bigendian) != 0x00014601
+PTFFormat::read_lane(uint32_t offset, uint32_t size, uint32_t width, std::vector<parampoint_t>& points) const {
+	if (size < 26)
+		return false;
+	uint32_t pl = offset + 2, len = size - 2;
+	if (u_endian_read4(&_ptfunxored[pl], is_bigendian) != 0x00014601
 			|| u_endian_read4(&_ptfunxored[pl + 4], is_bigendian) != len - 10)
 		return false;
 	uint32_t n = u_endian_read4(&_ptfunxored[pl + 10], is_bigendian);
 	uint32_t w = u_endian_read2(&_ptfunxored[pl + 14], is_bigendian);
-	if (w < 1 || w > 4 || n > (len - 24) / (4 + w) || len != 24 + (4 + w) * n)
+	if (w < 1 || w > 4 || (width && w != width) || n > (len - 24) / (4 + w) || len != 24 + (4 + w) * n)
 		return false;
-	uint64_t first = u_endian_read8(&_ptfunxored[pl + 18], is_bigendian);
+	/* A lane without points can end the file before those 8 bytes do. */
+	uint64_t first = n ? u_endian_read8(&_ptfunxored[pl + 18], is_bigendian) : 0;
 	for (uint32_t i = 0; i < n; i++) {
 		uint32_t at = pl + 22 + (4 + w) * i;
 		parampoint_t pt;
@@ -3244,8 +3252,7 @@ PTFFormat::read_lane(uint32_t pl, uint32_t len, std::vector<parampoint_t>& point
 bool
 PTFFormat::read_mixer_lane(const block_t& b, float scale, std::vector<autopoint_t>& points) const {
 	std::vector<parampoint_t> raw;
-	if (b.block_size < 26 || u_endian_read2(&_ptfunxored[b.offset + 16], is_bigendian) != 2
-			|| !read_lane(b.offset + 2, b.block_size - 2, raw))
+	if (!read_lane(b.offset, b.block_size, 2, raw))
 		return false;
 	for (size_t i = 0; i < raw.size(); i++) {
 		autopoint_t pt;
@@ -3305,9 +3312,10 @@ count_children(const Block& b, uint16_t content_type)
 
 /* The parameters of an inserted plugin: each is a 0x260f somewhere under
  * the insert's 0x2616, holding a 0x260b lane (see read_lane), with values
- * of 4 bytes in the sessions seen. After the lane come the parameter's name (a string), its
- * number (4 bytes), 4 flag bytes whose last one is its number of steps
- * (0 when continuous), 4 more bytes and its id (a string).
+ * of 4 bytes in the sessions seen. After the lane come the parameter's
+ * name (a string), its number (4 bytes), 4 flag bytes whose last one is
+ * its number of steps (0 when continuous), 4 more bytes and its id (a
+ * string).
  *
  * The block tree misses the last 0x260f of a list, and sometimes the
  * whole list, so the insert's bytes are scanned for lane headers
@@ -3325,7 +3333,7 @@ PTFFormat::read_params(const block_t& b, std::vector<param_t>& params) {
 		if (size < 26 || size > end - offset)
 			continue;
 		param_t p;
-		if (!read_lane(offset + 2, size - 2, p.points))
+		if (!read_lane(offset, size, 0, p.points))
 			continue;
 		uint32_t pos = offset + size;
 		if (!readstring(pos, end, p.name) || p.name.empty() || pos + 12 > end)
@@ -3924,32 +3932,34 @@ three_point_value(const unsigned char *p, uint8_t n)
 }
 
 /* The three-point data of a region: 5 bytes that hold the widths of the
- * values, and the values: the offset in the source, the sync point, the
- * length and the start. The sync point counts from the start of the region
- * and is 0 without one; its width is the low nibble of the length's byte
- * (pt_api format notes, read there from a session Pro Tools saved). In
- * big-endian sessions that place is assumed from the order of the others. */
-void
-PTFFormat::parse_three_point(uint32_t j, uint64_t& start, uint64_t& offset, uint64_t& length, uint64_t& sync) {
-	start = offset = length = sync = 0;
+ * values, and the values, in the order of three_point_t. The sync point
+ * counts from the start of the region; its width is the low nibble of the
+ * length's byte (pt_api format notes, read there from a session Pro Tools
+ * saved). In big-endian sessions that place is assumed from the order of
+ * the others. */
+PTFFormat::three_point_t
+PTFFormat::parse_three_point(uint32_t j) const {
+	three_point_t t;
 	if (!in_file(j, 5))
-		return;
+		return t;
 	uint8_t lengths = _ptfunxored[j + (is_bigendian ? 3 : 2)];
 	uint8_t offsetbytes = _ptfunxored[j + (is_bigendian ? 4 : 1)] >> 4;
 	uint8_t syncbytes = lengths & 0x0f;
 	uint8_t lengthbytes = lengths >> 4;
 	uint8_t startbytes = _ptfunxored[j + (is_bigendian ? 2 : 3)] >> 4;
 	if (!in_file((uint64_t)j + 5, offsetbytes + syncbytes + lengthbytes + startbytes))
-		return;
+		return t;
 
 	const unsigned char *p = &_ptfunxored[j + 5];
-	offset = three_point_value(p, offsetbytes);
+	t.offset = three_point_value(p, offsetbytes);
 	p += offsetbytes;
-	sync = three_point_value(p, syncbytes);
+	t.sync = three_point_value(p, syncbytes);
+	t.synced = (syncbytes != 0);
 	p += syncbytes;
-	length = three_point_value(p, lengthbytes);
+	t.length = three_point_value(p, lengthbytes);
 	p += lengthbytes;
-	start = three_point_value(p, startbytes);
+	t.start = three_point_value(p, startbytes);
+	return t;
 }
 
 bool
@@ -3980,9 +3990,8 @@ PTFFormat::parse_placement(uint32_t j, uint32_t end, uint64_t& start, uint64_t& 
 
 void
 PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
-	uint64_t findex, start, sampleoffset, length, sync;
-
-	parse_three_point(j, start, sampleoffset, length, sync);
+	uint64_t findex;
+	three_point_t t = parse_three_point(j);
 
 	/* What follows the block is missing when the file is cut there: no
 	 * file then, and channel 0. */
@@ -4006,8 +4015,8 @@ PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
 		}
 	}
 	wav_t f (findex);
-	f.posabsolute = start * _ratefactor;
-	f.length = length * _ratefactor;
+	f.posabsolute = t.start * _ratefactor;
+	f.length = t.length * _ratefactor;
 
 	wav_t found;
 	if (find_wav(findex, found)) {
@@ -4016,10 +4025,11 @@ PTFFormat::parse_region_info(uint32_t j, block_t& blk, region_t& r) {
 	}
 
 	std::vector<midi_ev_t> m;
-	r.startpos = (int64_t)(start*_ratefactor);
-	r.sampleoffset = (int64_t)(sampleoffset*_ratefactor);
-	r.syncoffset = (int64_t)(sync*_ratefactor);
-	r.length = (int64_t)(length*_ratefactor);
+	r.startpos = (int64_t)(t.start*_ratefactor);
+	r.sampleoffset = (int64_t)(t.offset*_ratefactor);
+	r.syncoffset = (int64_t)(t.sync*_ratefactor);
+	r.synced = t.synced;
+	r.length = (int64_t)(t.length*_ratefactor);
 	r.wave = f;
 	r.midi = m;
 }
@@ -4065,16 +4075,13 @@ PTFFormat::parserest(void) {
 					 * sessions append a copy of the region's UUID, which
 					 * moves all of that 16 bytes away from the end. */
 					if (c->content_type == 0x2629) {
-						uint32_t tail = d->offset + d->block_size;
-						if (d->block_size >= 16 && in_file(tail, 39) && _ptfunxored[tail + 22] == 0xff &&
-								memcmp(&_ptfunxored[tail - 16], &_ptfunxored[tail + 23], 16) == 0)
-							tail -= 16;
-						if (tail - d->offset >= 19) {
-							uint32_t gi = u_endian_read4(&_ptfunxored[tail - 6], is_bigendian);
+						uint32_t at = gain_field(*d);
+						if (at) {
+							uint32_t gi = u_endian_read4(&_ptfunxored[at], is_bigendian);
 							if (gi < _gains.size())
 								r.gain = _gains[gi];
 							std::string id;
-							if (read_id(_ptfunxored, tail - 19, tail - 7, is_bigendian, id)) {
+							if (read_id(_ptfunxored, at - 13, at - 1, is_bigendian, id)) {
 								for (vector<strip_t>::const_iterator t = _strips.begin(); t != _strips.end(); ++t) {
 									if (t->id == id) {
 										r.recorded_on = t->name;
@@ -4373,8 +4380,8 @@ struct mchunk {
 bool
 PTFFormat::parsemidi(void) {
 	uint32_t i, j, k, n, rindex, tindex, count, rawindex;
-	uint64_t n_midi_events, zero_ticks, start, sync;
-	uint64_t midi_pos, midi_len, max_pos, region_pos;
+	uint64_t n_midi_events, zero_ticks, start;
+	uint64_t midi_pos, midi_len, max_pos;
 	uint8_t midi_velocity, midi_note;
 	uint16_t regionnumber = 0;
 	std::string midiregionname;
@@ -4440,7 +4447,9 @@ PTFFormat::parsemidi(void) {
 							j = d->offset + 2;
 							midiregionname = parsestring(j);
 							j += 4 + midiregionname.size();
-							parse_three_point(j, region_pos, zero_ticks, midi_len, sync);
+							three_point_t tp = parse_three_point(j);
+							zero_ticks = tp.offset;
+							midi_len = tp.length;
 							j = d->offset + d->block_size;
 							/* No chunk when the file is cut here. */
 							rindex = in_file(j, 4) ? u_endian_read4(&_ptfunxored[j], is_bigendian) : UINT32_MAX;
@@ -4469,7 +4478,7 @@ PTFFormat::parsemidi(void) {
 							}
 
 							_midiregions.push_back(r);
-							//verbose_printf("MIDI %s : r(%d) (%llu, %llu, %llu)\n", str, rindex, zero_ticks, region_pos, midi_len);
+							//verbose_printf("MIDI %s : r(%d) (%llu, %llu, %llu)\n", str, rindex, zero_ticks, tp.start, midi_len);
 							//dump_block(*d, 1);
 						}
 					}

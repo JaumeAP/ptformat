@@ -105,9 +105,12 @@ public:
 		int64_t     startpos;
 		int64_t     sampleoffset;
 		int64_t     length;
-		/* The sync point, in samples from the start of the region; 0
-		 * without one. Pro Tools places such a region by it; startpos in
-		 * tracks() is where the region starts. */
+		/* Whether the region has a sync point, and the point in samples
+		 * from the start of the region. Pro Tools places such a region by
+		 * it; startpos in tracks() is where the region starts. Only for
+		 * audio from Pro Tools 7 on: no session shows how MIDI regions
+		 * and older versions use it, so there it is not applied. */
+		bool        synced;
 		int64_t     syncoffset;
 		wav_t       wave;
 		/* Channel of wave this region plays; read from PT10 on, 0 before. */
@@ -138,7 +141,7 @@ public:
 			std::transform (b.begin(), b.end(), b.begin(), ::tolower);
 			return a < b;
 		}
-		region_t (uint16_t idx = 0) : index (idx), startpos (0), sampleoffset (0), length (0), syncoffset (0), channel (0), gain (0), muted (false) {}
+		region_t (uint16_t idx = 0) : index (idx), startpos (0), sampleoffset (0), length (0), synced (false), syncoffset (0), channel (0), gain (0), muted (false) {}
 	};
 
 	/* A memory location: its number, name and position in samples at the
@@ -856,7 +859,7 @@ private:
 	void parsemarkers(void);
 	void parseplugins(void);
 	void read_params(const block_t& b, std::vector<param_t>& params);
-	bool read_lane(uint32_t pl, uint32_t len, std::vector<parampoint_t>& points) const;
+	bool read_lane(uint32_t offset, uint32_t size, uint32_t width, std::vector<parampoint_t>& points) const;
 	bool read_mixer_lane(const block_t& b, float scale, std::vector<autopoint_t>& points) const;
 	void read_chunks(const block_t& b, std::vector<chunk_t>& chunks);
 	void read_text_settings(chunk_t& ch);
@@ -887,7 +890,12 @@ private:
 	void dump_block(struct block_t& b, int level);
 	bool parse_version();
 	void parse_region_info(uint32_t j, block_t& blk, region_t& r);
-	void parse_three_point(uint32_t j, uint64_t& start, uint64_t& offset, uint64_t& length, uint64_t& sync);
+	struct three_point_t {
+		uint64_t offset, sync, length, start;
+		bool synced;
+		three_point_t () : offset (0), sync (0), length (0), start (0), synced (false) {}
+	};
+	three_point_t parse_three_point(uint32_t j) const;
 	bool parse_placement(uint32_t j, uint32_t end, uint64_t& start, uint64_t& length);
 	uint8_t gen_xor_delta(uint8_t xor_value, uint8_t mul, bool negative) const;
 	/* A 0x1050 entry of a playlist: where it is stored, where its 0x104f
