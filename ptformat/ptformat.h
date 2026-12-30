@@ -314,10 +314,19 @@ public:
 	 * slot). lane is its position among the lanes of the slot. Lane 0 of
 	 * slot 0 is the track's volume, with values in dB. Lane 1 is the
 	 * mute of the slot, 0 or 1: with a single point it equals
-	 * route_t::muted in every slot of the sessions seen. The meaning of
-	 * lanes 2 and 3 is not known. Each point is a position in samples
-	 * at the target rate and a value (the stored integer divided by 10,
-	 * or as stored for lane 1).
+	 * route_t::muted in every slot of the sessions seen. The others are
+	 * told apart by where they sit, not by their number:
+	 * - before the slot's panners, a lane some sessions lack; it holds
+	 *   -144 dB in every session seen, so it may be the LFE level.
+	 * - the first one after the panners holds 0 in every session seen;
+	 *   its meaning is not known.
+	 * - a second one after the panners is on the strips assigned to an
+	 *   Atmos object and on no other. It holds 1 in every session seen;
+	 *   it may be the object/bus switch.
+	 * kind says which one a lane is. Each point is a position in samples
+	 * at the target rate and a value: in dB (the stored integer divided
+	 * by 10) for the level and the lane before the panners, as stored
+	 * for the rest.
 	 * A lane with a single point at 0 holds a fixed value. pan is 0 for
 	 * those lanes; 1 (left, or the only one of a mono strip) or 2 (right)
 	 * marks a lane of the slot's panner instead (one panner per side),
@@ -325,11 +334,14 @@ public:
 	 * holds no lanes, 1, 2 or 14 in the sessions seen. Lane 0 is the
 	 * left/right position, from -100 (left) to 100 (right). In a panner
 	 * of 14 lanes, lane 1 is the rear left/right position (equal to
-	 * lane 0 unless front and rear are unlinked) and lane 8 the height,
-	 * 0 to 100, which matches the ADM files of an Atmos session; lanes 2
-	 * to 7 hold 100, lane 9 holds 0 or 1, lane 10 holds 1 and lanes 11
-	 * to 13 hold 0 in every session seen, so what they are is not known
-	 * (front/rear position, divergences and centre % are among them).
+	 * lane 0 unless front and rear are unlinked), lane 2 the front/rear
+	 * position, from 100 (front) through 0 (side) to -100 (rear), lane 8
+	 * the height, 0 to 100, which matches the ADM files of an Atmos
+	 * session, and lane 9 the size. Lane 2 was checked by measuring which
+	 * speakers of a 7.1 render each object of a session plays from.
+	 * Lanes 3 to 7 hold 100, lane 10 holds 1 and lanes 11 to 13 hold 0
+	 * in every session seen, so what they are is not known (divergences
+	 * and centre % are among them).
 	 * In a panner of 2 lanes both hold the same value in every session
 	 * seen. The layout comes from the format
 	 * notes of the pt_api project, and every lane of the sessions seen
@@ -340,6 +352,19 @@ public:
 		autopoint_t () : pos (0), value (0) {}
 	};
 
+	enum lane_kind {
+		LANE_UNKNOWN,
+		LANE_LEVEL,
+		LANE_MUTE,
+		LANE_BEFORE_PAN,
+		LANE_OBJECT,
+		LANE_PAN,
+		LANE_PAN_REAR,
+		LANE_PAN_FRONT_REAR,
+		LANE_PAN_HEIGHT,
+		LANE_PAN_SIZE
+	};
+
 	struct automation_t {
 		std::string strip;
 		uint16_t    strip_index;
@@ -347,8 +372,9 @@ public:
 		uint16_t    slot;
 		uint16_t    lane;
 		uint8_t     pan;
+		lane_kind   kind;
 		std::vector<autopoint_t> points;
-		automation_t () : strip_index (0), strip_type (0), slot (0), lane (0), pan (0) {}
+		automation_t () : strip_index (0), strip_type (0), slot (0), lane (0), pan (0), kind (LANE_UNKNOWN) {}
 	};
 
 	/* A tempo event: its position in ticks from the start of the

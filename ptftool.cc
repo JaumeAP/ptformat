@@ -39,6 +39,23 @@ join(const vector<string>& parts)
 	return s;
 }
 
+/* What an automation lane holds, for the lanes whose number does not say
+ * it (see PTFFormat::automation_t). */
+static const char *
+lane_name(PTFFormat::lane_kind kind)
+{
+	switch (kind) {
+	case PTFFormat::LANE_LEVEL: return " (level)";
+	case PTFFormat::LANE_MUTE: return " (mute)";
+	case PTFFormat::LANE_OBJECT: return " (object)";
+	case PTFFormat::LANE_PAN_REAR: return " (rear left/right)";
+	case PTFFormat::LANE_PAN_FRONT_REAR: return " (front/rear)";
+	case PTFFormat::LANE_PAN_HEIGHT: return " (height)";
+	case PTFFormat::LANE_PAN_SIZE: return " (size)";
+	default: return "";
+	}
+}
+
 int main (int argc, char **argv) {
 	PTFFormat ptf;
 	int ok;
@@ -302,19 +319,20 @@ int main (int argc, char **argv) {
 				printf(", %+.1f dB%s, pan %d/%d\n", r->level, r->muted ? " muted" : "", r->pan, r->pan_right);
 			}
 
-			/* Lanes with a single point hold a fixed value: skip them. */
+			/* Lanes with a single point hold a fixed value: skip them,
+			 * except the one that marks an Atmos object. */
 			printf("\nAutomation (strip) slot lane: points (position, value)\n");
 			for (vector<PTFFormat::automation_t>::const_iterator
 					au = ptf.automation().begin();
 					au != ptf.automation().end(); ++au) {
-				if (au->points.size() < 2)
+				if (au->points.size() < 2 && au->kind != PTFFormat::LANE_OBJECT)
 					continue;
 				if (au->pan && au->lane)
-					printf("`%s` s(%d) slot %d pan %c lane %d:", au->strip.c_str(), au->strip_index, au->slot, au->pan == 1 ? 'L' : 'R', au->lane);
+					printf("`%s` s(%d) slot %d pan %c lane %d%s:", au->strip.c_str(), au->strip_index, au->slot, au->pan == 1 ? 'L' : 'R', au->lane, lane_name(au->kind));
 				else if (au->pan)
 					printf("`%s` s(%d) slot %d pan %c:", au->strip.c_str(), au->strip_index, au->slot, au->pan == 1 ? 'L' : 'R');
 				else
-					printf("`%s` s(%d) slot %d lane %d:", au->strip.c_str(), au->strip_index, au->slot, au->lane);
+					printf("`%s` s(%d) slot %d lane %d%s:", au->strip.c_str(), au->strip_index, au->slot, au->lane, lane_name(au->kind));
 				for (size_t i = 0; i < au->points.size(); i++)
 					printf(" (%" PRId64 ", %g)", au->points[i].pos, au->points[i].value);
 				printf("\n");
